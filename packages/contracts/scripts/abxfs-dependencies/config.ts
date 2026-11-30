@@ -31,7 +31,7 @@ export const ABXFS_CANONICAL_SSTORE2_BACKEND =
  * Must equal the generator's `ABXFS_FILE_DATA_READER`; the scripts check it.
  */
 export const ABXFS_FILE_DATA_READER =
-  "0x8571A75695efAF94c7b91e5Ec3fc636Ce026cF05";
+  "0xD8811C01eFa6d3dC74393e5d08331CC621d1B4F8";
 
 /** The AB500 ABX FS directory holding all 13 files. */
 export const AB500_ABXFS_ROOT =
