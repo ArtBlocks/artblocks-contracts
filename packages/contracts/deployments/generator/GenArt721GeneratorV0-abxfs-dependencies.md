@@ -127,10 +127,10 @@ Tooling: `scripts/abxfs-dependencies/` (see its README).
    - zdog's preferred CDN pinned to `zdog@1.1.2`;
    - on Sepolia, the staging generator's `updateScriptyBuilder` fix.
 
-| Network                                                                                                       | Step 1 signer                                                                               | Step 2 signer                                                                                   |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Sepolia: dev registry `0x5Fcc415B…4e9b`, dev generator `0x705E55FC…17Be`, staging generator `0xdC862938…FF27` | ProxyAdmin `0xb71b8291…5a7a` owner Safe `0xbaD99DdB…B6a8` (1-of-1, owner `0x3c6412FE…48c4`) | superAdmin `0x3c6412FE…48c4` (EOA with an EIP-7702 delegation): browser wallet via `SERVE=true` |
-| Mainnet: registry `0x37861f95…DdAF`, generator `0x953D2887…c718`                                              | ProxyAdmin `0x57050239…1232` owner Safe `0x52119BB7…D2EA` (2-of-4)                          | superAdmin Safe `0xCF00eC2B…A283` (2-of-5)                                                      |
+| Network                                                                                                       | Step 1 signer          | Step 2 signer                                                 |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------- |
+| Sepolia: dev registry `0x5Fcc415B…4e9b`, dev generator `0x705E55FC…17Be`, staging generator `0xdC862938…FF27` | Safe `0xbaD99DdB…B6a8` | superAdmin `0x3c6412FE…48c4`, browser wallet via `SERVE=true` |
+| Mainnet: registry `0x37861f95…DdAF`, generator `0x953D2887…c718`                                              | Safe `0x52119BB7…D2EA` | Safe `0xCF00eC2B…A283`                                        |
 
 On Sepolia both generators read the dev registry, so one registry upgrade and one set of CIDs
 covers both. The separate staging registry `0xEFA7Ef07…387f` is read by no generator and is not
