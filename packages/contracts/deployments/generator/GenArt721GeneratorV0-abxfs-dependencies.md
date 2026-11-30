@@ -169,45 +169,45 @@ planner checks the SHA-256 before adding the call.
 ## Gas, RPC caps and the 2^24 execution budget
 
 Inlining from ABX FS costs gas in the `eth_call` that renders a token, never in transaction fees.
-The numbers below were measured on a mainnet fork at block 26,487,988, one live token per
+The numbers below were measured on a mainnet fork at block 26,530,010, one live token per
 dependency. Gas is execution gas inside the call: a view creates no state, so all of it would
 count against EIP-8037's 2^24 transaction budget. ✓/✗ marks whether the call succeeds with a
 16,777,216 gas limit (see "RPC limits" for when that limit applies).
 
 | Dependency            | gzip bytes | `getTokenHtml` today → after | data URI today → after |
 | --------------------- | ---------- | ---------------------------- | ---------------------- |
-| `babylon@5.0.0`       | 904,335    | 0.9M ✓ → 143.7M ✗            | 2.4M ✓ → 282.8M ✗      |
-| `aframe@1.2.0`        | 344,012    | 3.1M ✓ → 40.0M ✗             | 5.3M ✓ → 79.9M ✗       |
-| `three@0.160.0`       | 167,719    | 22.8M ✗ → 43.1M ✗            | 41.5M ✗ → 82.4M ✗      |
-| `p5@1.9.0`            | 243,275    | 3.2M ✓ → 27.2M ✗             | 6.3M ✓ → 55.5M ✗       |
-| `p5@1.0.0`            | 163,587    | 9.5M ✓ → 15.3M ✓             | 25.4M ✗ → 31.3M ✗      |
-| `three@0.124.0`       | 159,859    | 9.2M ✓ → 14.8M ✓             | 24.7M ✗ → 30.3M ✗      |
-| `tone@14.8.15`        | 79,558     | 6.5M ✓ → 9.3M ✓              | 15.4M ✓ → 18.2M ✗      |
-| `paper@0.12.15`       | 83,273     | 0.7M ✓ → 7.2M ✓              | 1.2M ✓ → 14.9M ✓       |
-| `processing-js@1.4.6` | 66,156     | 1.8M ✓ → 7.0M ✓              | 3.1M ✓ → 14.0M ✓       |
-| `regl@2.1.0`          | 28,736     | 1.1M ✓ → 3.2M ✓              | 1.9M ✓ → 6.4M ✓        |
-| `twemoji@14.0.2`      | 4,196      | 2.0M ✓ → 2.3M ✓              | 5.6M ✓ → 6.4M ✓        |
-| `zdog@1.1.2`          | 7,258      | 1.4M ✓ → 2.0M ✓              | 2.5M ✓ → 3.7M ✓        |
+| `babylon@5.0.0`       | 904,335    | 0.9M ✓ → 110.7M ✗            | 2.4M ✓ → 249.8M ✗      |
+| `aframe@1.2.0`        | 344,012    | 3.1M ✓ → 27.5M ✗             | 5.3M ✓ → 67.4M ✗       |
+| `three@0.160.0`       | 167,719    | 22.8M ✗ → 37.0M ✗            | 41.5M ✗ → 76.3M ✗      |
+| `p5@1.9.0`            | 243,275    | 3.2M ✓ → 18.4M ✗             | 6.3M ✓ → 46.6M ✗       |
+| `p5@1.0.0`            | 163,587    | 9.5M ✓ → 9.3M ✓              | 25.4M ✗ → 25.3M ✗      |
+| `three@0.124.0`       | 159,859    | 9.2M ✓ → 9.0M ✓              | 24.7M ✗ → 24.5M ✗      |
+| `tone@14.8.15`        | 79,558     | 6.5M ✓ → 6.4M ✓              | 15.4M ✓ → 15.3M ✓      |
+| `paper@0.12.15`       | 83,273     | 0.7M ✓ → 4.2M ✓              | 1.2M ✓ → 11.8M ✓       |
+| `processing-js@1.4.6` | 66,156     | 1.8M ✓ → 4.6M ✓              | 3.1M ✓ → 11.5M ✓       |
+| `regl@2.1.0`          | 28,736     | 1.1M ✓ → 2.2M ✓              | 1.9M ✓ → 5.4M ✓        |
+| `twemoji@14.0.2`      | 4,196      | 2.0M ✓ → 2.2M ✓              | 5.6M ✓ → 6.2M ✓        |
+| `zdog@1.1.2`          | 7,258      | 1.4M ✓ → 1.7M ✓              | 2.5M ✓ → 3.4M ✓        |
 
-**Where the gas goes.** Reading the bytes is cheap: FileDataReader reads all of Babylon in 10.9M,
-against 28.4M through `FileStore.readChunk`. Base64-encoding them costs about 50–60 gas per gzip
-byte. After that, the generator copies the document several times in one frame whose memory cost
-is quadratic:
+**Where the gas goes.** Reading the bytes is cheap: FileDataReader reads all of Babylon's gzip in
+2.5M, against 39.5M joining `FileStore.readChunk`, and base64-encodes it in its own frame for about
+16 more gas per gzip byte (17.2M in all). After that, the generator copies the document several
+times in one frame whose memory cost is quadratic:
 
 - the dependency's base64 into the HTML request;
 - ScriptyBuilder's assembly;
 - for the data URI, the whole HTML base64-encoded again.
 
-Registry-stored dependencies cost more than before (p5@1.0.0 went from 9.5M to 15.3M). The
-registry held their scripts already base64-encoded, while ABX FS holds the gzip bytes, which each
-render encodes.
+Dependencies the registry stored before render at about their old cost or slightly less
+(p5@1.0.0: 9.5M → 9.3M), although the registry held their scripts already base64-encoded and each
+render now encodes the gzip bytes.
 
-**The read path.** Three alternatives were measured on the same fork against this PR's path; full
-numbers are in the PR. This PR is cheapest on every token:
+**The read path.** Three alternatives were measured against this PR's path with an earlier
+FileDataReader build, before its base64 encoder became word-at-a-time; full numbers are in the PR. This PR is cheapest on every token:
 
 |                        | Read path                                                     | Babylon `getTokenHtml` | Compared with this PR        |
 | ---------------------- | ------------------------------------------------------------- | ---------------------- | ---------------------------- |
-| this PR                | one call to FileDataReader, its return value decoded in place | 143.7M                 | —                            |
+| this PR                | one call to FileDataReader, its return value decoded in place | 110.7M                 | —                            |
 | first draft of this PR | `FileStore.readChunk` per chunk                               | 242.3M                 | —                            |
 | alternative            | the same SSTORE2 read inlined in the generator                | —                      | 2–23% dearer on every render |
 | alternative            | a plain high-level call to FileDataReader                     | —                      | up to 28M more (Babylon)     |
@@ -225,13 +225,16 @@ The reader base64-encodes in its own call frame, away from the generator's growi
   too. Each fixed that as a bug: geth in v1.17.8 (go-ethereum#35845), erigon (#24519), and reth
   (#28583, merged 2026-11-18, not yet released). On 2026-11-24 Alchemy and publicnode (both reth)
   and Tenderly still refused Sepolia `eth_call`s past 2^24, while a geth v1.17.8 node
-  (`rpc.sepolia.ethpandaops.io`) ran the 24.7M-gas p5@1.0.0 data URI below.
+  (`rpc.sepolia.ethpandaops.io`) ran a 24.7M-gas p5@1.0.0 data URI render.
 
-Within 2^24, a light project's `getTokenHtml` fits up to about 180 KB of inlined gzip, and its
-data URI up to about 90 KB. Both limits shrink by the project script's own cost.
+Within 2^24, `getTokenHtml` renders every measured token that inlines up to about 170 KB of gzip
+(p5@1.0.0, three@0.124.0 and lighter), and the data URI every token up to about 85 KB (paper,
+tone and lighter). Both limits
+shrink by the project script's own cost.
 
-- `babylon@5.0.0`, `aframe@1.2.0`, `p5@1.9.0` and `three@0.160.0` therefore do not render in one
-  `eth_call` on a Sepolia RPC that still applies 2^24; they do on a fixed one. On mainnet the
+- The `babylon@5.0.0`, `aframe@1.2.0`, `p5@1.9.0` and `three@0.160.0` tokens above therefore do not
+  render in one `eth_call` on an RPC that still applies 2^24; they do on a fixed one. (On Sepolia, a
+  lighter p5@1.9.0 project renders in 14.6M; its three@0.160.0 token takes 17.4M.) On mainnet the
   binding limit stays the RPC's cap. `three@0.160.0` does not fit 2^24 even today, from its
   project script alone.
 - The registry's indexed slices (`getDependencyScript`) and FileDataReader's range reads page any

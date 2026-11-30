@@ -22,7 +22,7 @@ every chain.
 
 ```bash
 FORK_NETWORK=sepolia FORK_RPC_URL=<sepolia RPC> \
-  FILE_DATA_READER_INITCODE=<FileDataReader init code, hex> \
+  FILE_DATA_READER_INITCODE=<path to a file holding FileDataReader's init code, hex> \
   [FORK_BLOCK=<n>] [DUMP_DIR=<dir>] \
   yarn hardhat run scripts/abxfs-dependencies/fork-verify.ts
 ```

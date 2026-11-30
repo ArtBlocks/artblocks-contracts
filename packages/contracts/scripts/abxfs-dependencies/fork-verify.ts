@@ -136,7 +136,7 @@ async function ensureFileDataReader() {
   if (!initcodePath) {
     throw new Error(
       `No FileDataReader at ${ABXFS_FILE_DATA_READER} on this network: set FILE_DATA_READER_INITCODE ` +
-        `to its init code (creation code with constructor arguments) to deploy it on the fork.`
+        `to a file holding its init code (creation code with constructor arguments, hex) to deploy it on the fork.`
     );
   }
   const initcode = fs.readFileSync(initcodePath, "utf8").trim();
