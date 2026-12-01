@@ -320,7 +320,7 @@ limits shrink by the project script's own cost.
 
 - `test/dependency-registry/DependencyRegistryV0.test.ts`: 135 passing.
 - `test/generator/GenArt721GeneratorV0.test.ts`: 55 passing.
-- `test/generator/GenArt721GeneratorV0.differential.test.ts`: 14 passing, 326 byte-for-byte
+- `test/generator/GenArt721GeneratorV0.differential.test.ts`: 15 passing, 432 byte-for-byte
   comparisons with `GenArt721GeneratorV0ScriptyReferenceMock`.
 - `test/generator/InPlaceDocument.test.ts`: 10 passing.
 
@@ -363,12 +363,21 @@ both identically. It requires the same raw return data, or revert data, from `ge
 - on V0, V1, V2 and V3 cores, compressed, multi-chunk and empty scripts;
 - for document lengths of every remainder modulo 3, which the data URI's padding depends on;
 - with malformed return data from FileDataReader, the universal bytecode storage reader and a
-  legacy core, and failed calls.
+  legacy core, at every exact boundary of their checks (a response one byte short of the head, an
+  offset whose length word ends one byte past the data, offsets that wrap 2^256, lengths that fit
+  exactly or overrun by one), and failed calls.
 
 It also checks that the ABI is identical, that OpenZeppelin's upgrade validation passes against the
-reference's storage layout, and that rendering no longer reads `scriptyBuilder`. The one difference
-is a returned string of 2^64 bytes or more, which no contract read here returns: the ABI decoder
-panics (0x41), and the generator reverts with no data. The test asserts it.
+reference's storage layout, and that rendering no longer reads `scriptyBuilder`. It asserts the two
+differences:
+
+- A returned string of 2^64 bytes or more, which no contract read here returns: the ABI decoder
+  panics (0x41), and the generator reverts with no data.
+- Call order, when two independent calls both fail. The generator reads the ABX FS files and the
+  gunzip script after discovering the project script, where the reference read them before it. With
+  a gunzip read that fails and project script info that cannot be read, the generator reverts with
+  "Unable to retrieve project script info" and the reference with the read's error. Either failure
+  alone reverts alike.
 
 `InPlaceDocument.test.ts` ports FileDataReader's encoder suite (every six-bit value at every
 position of a step, every single bit, every length to 1,000, random inputs, every alignment). Each

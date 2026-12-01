@@ -870,11 +870,113 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
       await compareDependencyScript(config, P5);
     });
 
+    // @dev The generator makes the reference's calls in the reference's order, except that it reads
+    // the large parts (ABX FS files, the gunzip script, project script chunks) after discovering the
+    // project script, where the reference read the ABX FS files and the gunzip script before it.
+    // Only two independent failures can tell the orders apart.
+    it("reverts alike on any one failure, and on two surfaces the one it reaches first", async function () {
+      const config = await loadFixture(_beforeEach);
+      // a "core" that answers tokenIdToHash only: not flex, and its script info cannot be read
+      const core = await (
+        await ethers.getContractFactory("RawResponseMock")
+      ).deploy();
+      await core.setSelectorResponse(
+        ethers.utils.id("tokenIdToHash(uint256)").slice(0, 10),
+        false,
+        ethers.utils.hexZeroPad("0x01", 32)
+      );
+      await registerCore(config, core.address);
+      await config.dependencyRegistry.addProjectDependencyOverride(
+        core.address,
+        0,
+        b32(JS_NA)
+      );
+      const tokenId = 7;
+      await compareToken(
+        config,
+        core.address,
+        tokenId,
+        "no script info",
+        false
+      );
+
+      // a gunzip read that fails (an address with no code), on a token that is otherwise fine
+      const v3 = await deployV3(config, "GenArt721CoreV3");
+      const good = await addV3Project(config, v3, ["draw();"], JS_NA);
+      const noCode = config.accounts.user.address;
+      for (const g of [config.generator, config.reference]) {
+        await g.updateGunzipScriptBytecodeAddress(noCode);
+      }
+      await compareToken(
+        config,
+        v3.core.address,
+        good.tokenId,
+        "gunzip read fails",
+        false
+      );
+
+      // both at once: the generator surfaces the script info failure, the reference the read's
+      const data = config.generator.interface.encodeFunctionData(
+        "getTokenHtml",
+        [core.address, tokenId]
+      );
+      const ours = await probe(config, config.generator.address, data);
+      const theirs = await probe(config, config.reference.address, data);
+      const gunzipRead = await probe(
+        config,
+        config.generatorUniversalReader.address,
+        new ethers.utils.Interface([
+          "function readFromBytecode(address)",
+        ]).encodeFunctionData("readFromBytecode", [noCode])
+      );
+      expect(gunzipRead.ok).to.be.false;
+      expect(ours.ok).to.be.false;
+      expect(theirs.ok).to.be.false;
+      expect(
+        ethers.utils.defaultAbiCoder.decode(
+          ["string"],
+          `0x${ours.data.slice(10)}`
+        )[0]
+      ).to.equal("Unable to retrieve project script info");
+      expect(theirs.data).to.equal(gunzipRead.data);
+      expect(ours.data).to.not.equal(theirs.data);
+    });
+
     describe("malformed return data", function () {
       const abi = ethers.utils.defaultAbiCoder;
       const word = (n: BigNumber | number | string) =>
         ethers.utils.hexZeroPad(BigNumber.from(n).toHexString(), 32).slice(2);
       const MAX = constants.MaxUint256;
+
+      /**
+       * Exact boundaries of decoding a returned `string`: [label, response, decodes]. The length
+       * word at the last word of the data, and one byte past it; offsets that wrap past 2^256
+       * when the length word is added, and the largest offset the decoder allows; lengths that
+       * fit exactly, and one byte past. Past a boundary, both generators revert with no data
+       * (none halts, which would consume all gas).
+       */
+      const stringBoundaries: [string, string, boolean][] = [
+        ["offset at the last word, empty", `0x${word(0x20)}${word(0)}`, true],
+        [
+          "offset 0x40 at the last word, empty",
+          `0x${word(0x40)}${word(0)}${word(0)}`,
+          true,
+        ],
+        ["offset one past the last word", `0x${word(0x21)}${word(0)}`, false],
+        [
+          "offset 2^256 - 0x20 (wraps)",
+          `0x${word(MAX.sub(0x1f))}${word(0)}`,
+          false,
+        ],
+        ["offset 2^256 - 1 (wraps)", `0x${word(MAX)}${word(0)}`, false],
+        [
+          "offset 2^64 - 1",
+          `0x${word(BigNumber.from(2).pow(64).sub(1))}${word(0)}`,
+          false,
+        ],
+        ["length exactly fits", `0x${word(0x20)}${word(3)}414243`, true],
+        ["length one past", `0x${word(0x20)}${word(4)}414243`, false],
+      ];
 
       /** A V1 token (no bytecode chunks) and a V3 token, both on p5. */
       async function tokens(config: DifferentialConfig) {
@@ -916,8 +1018,10 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
           ["text/javascript", GZIP_CODEC, constants.HashZero, base64]
         );
         const b64Hex = Buffer.from(base64).toString("hex");
-        const responses: [string, boolean, string][] = [
-          ["canonical", false, canonical],
+        const head = `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}`;
+        // [label, reverts, response, renders]
+        const responses: [string, boolean, string, boolean][] = [
+          ["canonical", false, canonical, true],
           [
             // base64 at a later offset, with junk before it: still well formed
             "noncanonical offset",
@@ -925,35 +1029,47 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
             `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}${word(
               0xc0
             )}${"ff".repeat(64)}${word(base64.length)}${b64Hex}`,
+            true,
           ],
-          ["empty", false, "0x"],
-          ["short head", false, `0x${word(0x80)}${GZIP_CODEC.slice(2)}`],
+          ["empty", false, "0x", false],
+          ["short head", false, `0x${word(0x80)}${GZIP_CODEC.slice(2)}`, false],
+          // exact boundaries: the head needs 0x80 bytes, and the length word must fit
+          ["0x60 bytes", false, head, false],
+          ["0x7f bytes", false, `${head}${"00".repeat(31)}`, false],
+          ["0x80 bytes, offset 0x60", false, `${head}${word(0x60)}`, false],
           [
-            "offset past the data",
+            "offset at the last word, empty base64",
             false,
-            `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}${word(0x80)}`,
+            `${head}${word(0x80)}${word(0)}`,
+            true,
           ],
           [
-            "huge offset",
+            "offset one past the last word",
             false,
-            `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}${word(
-              MAX
-            )}${word(1)}`,
+            `${head}${word(0x80)}${"00".repeat(31)}`,
+            false,
           ],
+          [
+            "length exactly fits",
+            false,
+            `${head}${word(0x80)}${word(3)}414243`,
+            true,
+          ],
+          [
+            "length one past",
+            false,
+            `${head}${word(0x80)}${word(4)}414243`,
+            false,
+          ],
+          ["offset past the data", false, `${head}${word(0x80)}`, false],
+          ["huge offset", false, `${head}${word(MAX)}${word(1)}`, false],
           [
             "length past the data",
             false,
-            `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}${word(0x80)}${word(
-              33
-            )}${"61".repeat(32)}`,
-          ],
-          [
-            "huge length",
+            `${head}${word(0x80)}${word(33)}${"61".repeat(32)}`,
             false,
-            `0x${word(0x80)}${GZIP_CODEC.slice(2)}${word(0)}${word(
-              0x80
-            )}${word(MAX)}`,
           ],
+          ["huge length", false, `${head}${word(0x80)}${word(MAX)}`, false],
           [
             "not gzip",
             false,
@@ -961,23 +1077,25 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
               ["string", "bytes32", "bytes32", "string"],
               ["text/javascript", b32("br"), constants.HashZero, base64]
             ),
+            false,
           ],
           [
             "malformed and not gzip",
             false,
             `0x${word(0x80)}${word(0)}${word(0)}${word(0x80)}`,
+            false,
           ],
-          ["reverts with data", true, `0xdeadbeef${"00".repeat(40)}`],
-          ["reverts with no data", true, "0x"],
+          ["reverts with data", true, `0xdeadbeef${"00".repeat(40)}`, false],
+          ["reverts with no data", true, "0x", false],
         ];
-        for (const [label, reverts, response] of responses) {
+        for (const [label, reverts, response, renders] of responses) {
           await reader.setSelectorResponse(selector, reverts, response);
           await compareToken(
             config,
             legacy.core,
             legacy.tokenId,
             `FileDataReader: ${label}`,
-            label === "canonical" || label === "noncanonical offset"
+            renders
           );
           await compareDependencyScript(config, P5);
         }
@@ -1028,6 +1146,15 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
           ["offset past the data", false, `0x${word(0x20)}`, false],
           ["length past the data", false, `0x${word(0x20)}${word(2)}61`, false],
           ["reverts with data", true, "0xdeadbeef", false],
+          ...stringBoundaries.map(
+            ([label, response, decodes]) =>
+              [label, false, response, decodes] as [
+                string,
+                boolean,
+                string,
+                boolean,
+              ]
+          ),
         ];
         for (const [label, reverts, response, ok] of gunzipResponses) {
           await raw.setResponse(
@@ -1165,6 +1292,15 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
             `0x08c379a0${word(0x20)}${word(2)}6869${"00".repeat(30)}`,
             false,
           ],
+          ...stringBoundaries.map(
+            ([label, response, decodes]) =>
+              [label, false, response, decodes] as [
+                string,
+                boolean,
+                string,
+                boolean,
+              ]
+          ),
         ];
         for (const [label, reverts, response, ok] of responses) {
           await setChunk(1, reverts, response);
