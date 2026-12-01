@@ -77,6 +77,23 @@ become available to them on chain.
 - `getOnChainStatus` reports a dependency on chain when the generator inlines it.
 - `getDependencyScript(string)` returns the base64 gzip the generator inlines, or empty.
 - `ABXFS_FILE_DATA_READER` (public constant) is the FileDataReader read.
+- **Assembly in place.** The generator assembles each document itself, in the format
+  ScriptyBuilderV2 builds (`<html><head>…</head><body>…</body></html>`), instead of building an
+  `HTMLRequest` and calling ScriptyBuilderV2:
+
+  - It gathers the document's parts first: literal text, and the dependency files, gunzip script
+    and project script still to read.
+  - It writes them in order into one buffer at the end of memory, copying FileDataReader's base64,
+    the gunzip script and each project script chunk straight from return data.
+  - It returns the buffer where it is, with no ABI re-encoding. For the data URI, it moves the HTML
+    once (the identity precompile; MCOPY needs Cancun, and the repository compiles for Paris) and
+    base64-encodes it in place, with FileDataReader's word-at-a-time encoder (`InPlaceDocument`).
+  - Older cores' project script chunks are joined as they are read, without `string.concat`'s copy
+    of the whole script per chunk.
+
+  The output is byte-identical to assembly through ScriptyBuilderV2 (see "Verification").
+  `scriptyBuilder`, `updateScriptyBuilder` and `ScriptyBuilderUpdated` stay for the storage layout
+  and ABI, but rendering no longer reads `scriptyBuilder`.
 
 ### `AbxfsCanonical`
 
@@ -101,7 +118,7 @@ therefore skips the FileStore → ChunkStore → backend call chain, and its cop
 | Contract               | Change                                                                                                                                         | Why it is safe                                                                                                                                                             |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DependencyRegistryV0` | `Dependency.scriptBytecodeAddresses` → `DEPRECATED_scriptBytecodeAddresses`, `scriptCount` → `DEPRECATED_scriptCount`; `abxfsFileCid` appended | renames in place, nothing reordered (the `DEPRECATED_supportedCoreContracts` precedent); `Dependency` is only ever a mapping value. Old values stay in storage, never read |
-| `GenArt721GeneratorV0` | none                                                                                                                                           | the ABX FS addresses are constants                                                                                                                                         |
+| `GenArt721GeneratorV0` | none                                                                                                                                           | the ABX FS addresses are constants; `scriptyBuilder` stays in its slot, unread                                                                                             |
 
 OpenZeppelin's `validateUpgrade` passes for the registry and both generators on each network,
 against `.openzeppelin/<network>.json`.
@@ -125,7 +142,8 @@ Tooling: `scripts/abxfs-dependencies/` (see its README).
 2. **superAdmin calls** (`2_set-abxfs-files.ts`):
    - one `updateDependencyAbxfsFileCid` per AB500 dependency (12; not the ES module);
    - zdog's preferred CDN pinned to `zdog@1.1.2`;
-   - on Sepolia, the staging generator's `updateScriptyBuilder` fix.
+   - on Sepolia, the staging generator's `updateScriptyBuilder` fix. Rendering no longer reads
+     `scriptyBuilder`, so the fix only corrects the recorded setting.
 
 | Network                                                                                                       | Step 1 signer          | Step 2 signer                                                 |
 | ------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------- |
@@ -169,48 +187,103 @@ planner checks the SHA-256 before adding the call.
 ## Gas, RPC caps and the 2^24 execution budget
 
 Inlining from ABX FS costs gas in the `eth_call` that renders a token, never in transaction fees.
-The numbers below were measured on a mainnet fork at block 26,530,010, one live token per
-dependency. Gas is execution gas inside the call: a view creates no state, so all of it would
-count against EIP-8037's 2^24 transaction budget. ✓/✗ marks whether the call succeeds with a
-16,777,216 gas limit (see "RPC limits" for when that limit applies).
+The numbers below were measured on a mainnet fork at block 26,531,765, one live token per
+dependency, through `GasProbeMock`, as the rehearsal measures them. Gas is execution gas inside the
+call: a view creates no state, so all of it would count against EIP-8037's 2^24 transaction
+budget. ✓/✗ marks whether the call succeeds with a 16,777,216 gas limit (see "RPC limits" for when
+that limit applies). "After" is the generator as this upgrade deploys it, assembling each document
+in place (see "Assembly in place").
 
 | Dependency            | gzip bytes | `getTokenHtml` today → after | data URI today → after |
 | --------------------- | ---------- | ---------------------------- | ---------------------- |
-| `babylon@5.0.0`       | 904,335    | 0.9M ✓ → 110.7M ✗            | 2.4M ✓ → 249.8M ✗      |
-| `aframe@1.2.0`        | 344,012    | 3.1M ✓ → 27.5M ✗             | 5.3M ✓ → 67.4M ✗       |
-| `three@0.160.0`       | 167,719    | 22.8M ✗ → 37.0M ✗            | 41.5M ✗ → 76.3M ✗      |
-| `p5@1.9.0`            | 243,275    | 3.2M ✓ → 18.4M ✗             | 6.3M ✓ → 46.6M ✗       |
-| `p5@1.0.0`            | 163,587    | 9.5M ✓ → 9.3M ✓              | 25.4M ✗ → 25.3M ✗      |
-| `three@0.124.0`       | 159,859    | 9.2M ✓ → 9.0M ✓              | 24.7M ✗ → 24.5M ✗      |
-| `tone@14.8.15`        | 79,558     | 6.5M ✓ → 6.4M ✓              | 15.4M ✓ → 15.3M ✓      |
-| `paper@0.12.15`       | 83,273     | 0.7M ✓ → 4.2M ✓              | 1.2M ✓ → 11.8M ✓       |
-| `processing-js@1.4.6` | 66,156     | 1.8M ✓ → 4.6M ✓              | 3.1M ✓ → 11.5M ✓       |
-| `regl@2.1.0`          | 28,736     | 1.1M ✓ → 2.2M ✓              | 1.9M ✓ → 5.4M ✓        |
-| `twemoji@14.0.2`      | 4,196      | 2.0M ✓ → 2.2M ✓              | 5.6M ✓ → 6.2M ✓        |
-| `zdog@1.1.2`          | 7,258      | 1.4M ✓ → 1.7M ✓              | 2.5M ✓ → 3.4M ✓        |
+| `babylon@5.0.0`       | 904,335    | 0.9M ✓ → 27.1M ✗             | 2.4M ✓ → 54.7M ✗       |
+| `aframe@1.2.0`        | 344,012    | 3.1M ✓ → 9.9M ✓              | 5.3M ✓ → 19.4M ✗       |
+| `three@0.160.0`       | 167,719    | 22.8M ✗ → 20.3M ✗            | 41.5M ✗ → 29.7M ✗      |
+| `p5@1.9.0`            | 243,275    | 3.2M ✓ → 7.5M ✓              | 6.3M ✓ → 14.5M ✓       |
+| `p5@1.0.0`            | 163,587    | 9.5M ✓ → 4.0M ✓              | 25.4M ✗ → 8.2M ✓       |
+| `three@0.124.0`       | 159,859    | 9.2M ✓ → 3.9M ✓              | 24.7M ✗ → 7.9M ✓       |
+| `tone@14.8.15`        | 79,558     | 6.5M ✓ → 3.6M ✓              | 15.4M ✓ → 6.0M ✓       |
+| `paper@0.12.15`       | 83,273     | 0.7M ✓ → 2.0M ✓              | 1.2M ✓ → 4.1M ✓        |
+| `processing-js@1.4.6` | 66,156     | 1.8M ✓ → 2.6M ✓              | 3.1M ✓ → 4.5M ✓        |
+| `regl@2.1.0`          | 28,736     | 1.1M ✓ → 1.4M ✓              | 1.9M ✓ → 2.3M ✓        |
+| `twemoji@14.0.2`      | 4,196      | 2.0M ✓ → 1.2M ✓              | 5.6M ✓ → 2.3M ✓        |
+| `zdog@1.1.2`          | 7,258      | 1.4M ✓ → 1.3M ✓              | 2.5M ✓ → 1.7M ✓        |
+
+Tokens that inline nothing render cheaper too (`custom@na` 3.2M → 2.5M, `js@na` 1.7M → 1.3M,
+`three@0.167.0` 7.5M → 5.8M), with no external call to ScriptyBuilderV2.
+
+**In place against ScriptyBuilderV2.** `scripts/abxfs-dependencies/fork-compare-generators.ts`
+measures the same renders with each proxy upgraded, in a snapshot, to the generator as this upgrade
+first had it: assembling through ScriptyBuilderV2 (`GenArt721GeneratorV0ScriptyReferenceMock`). Both
+are measured through the probe, which adds its own copy of the return data. "Direct" is what an
+`eth_call` straight to the proxy needs (`eth_estimateGas`), without that copy. Mainnet, block
+26,537,757:
+
+| Dependency            | `getTokenHtml` ScriptyBuilderV2 → in place | data URI ScriptyBuilderV2 → in place | Direct, in place (html / data URI) |
+| --------------------- | ------------------------------------------ | ------------------------------------ | ---------------------------------- |
+| `babylon@5.0.0`       | 110.7M → 27.1M ✗                           | 249.8M → 54.7M ✗                     | 24.0M / 49.3M                      |
+| `aframe@1.2.0`        | 27.5M → 9.9M ✓                             | 67.4M → 19.4M ✗                      | 9.4M / 18.5M                       |
+| `three@0.160.0`       | 37.0M → 20.3M ✗                            | 76.3M → 29.7M ✗                      | 19.8M / 28.8M                      |
+| `p5@1.9.0`            | 18.4M → 7.5M ✓                             | 46.6M → 14.5M ✓                      | 7.2M / 13.9M                       |
+| `p5@1.0.0`            | 9.3M → 4.0M ✓                              | 25.3M → 8.2M ✓                       | 3.9M / 8.0M                        |
+| `three@0.124.0`       | 9.0M → 3.9M ✓                              | 24.5M → 7.9M ✓                       | 3.7M / 7.7M                        |
+| `tone@14.8.15`        | 6.4M → 3.6M ✓                              | 15.3M → 6.0M ✓                       | 3.5M / 5.9M                        |
+| `paper@0.12.15`       | 4.2M → 2.0M ✓                              | 11.8M → 4.1M ✓                       | 2.0M / 4.1M                        |
+| `processing-js@1.4.6` | 4.6M → 2.6M ✓                              | 11.5M → 4.5M ✓                       | 2.6M / 4.5M                        |
+| `regl@2.1.0`          | 2.2M → 1.4M ✓                              | 5.4M → 2.3M ✓                        | 1.4M / 2.3M                        |
+| `twemoji@14.0.2`      | 2.2M → 1.2M ✓                              | 6.2M → 2.3M ✓                        | 1.2M / 2.3M                        |
+| `zdog@1.1.2`          | 1.7M → 1.3M ✓                              | 3.4M → 1.7M ✓                        | 1.3M / 1.8M                        |
+| `three@0.167.0` (CDN) | 7.5M → 5.8M ✓                              | 13.7M → 7.5M ✓                       | 5.9M / 7.6M                        |
+| `custom@na`           | 3.2M → 2.5M ✓                              | 5.8M → 3.3M ✓                        | 2.6M / 3.3M                        |
+| `js@na`               | 1.7M → 1.3M ✓                              | 2.9M → 1.6M ✓                        | 1.3M / 1.7M                        |
+| `svg@na`              | 1.6M → 1.2M ✓                              | 2.8M → 1.5M ✓                        | 1.2M / 1.6M                        |
+
+Sepolia, block 12,252,555, dev generator (the staging generator's numbers are identical):
+
+| Dependency             | `getTokenHtml` ScriptyBuilderV2 → in place | data URI ScriptyBuilderV2 → in place | Direct, in place (html / data URI) |
+| ---------------------- | ------------------------------------------ | ------------------------------------ | ---------------------------------- |
+| `three@0.160.0`        | 17.4M → 9.0M ✓                             | 40.7M → 14.9M ✓                      | 8.8M / 14.5M                       |
+| `p5@1.9.0`             | 14.6M → 5.6M ✓                             | 39.1M → 11.7M ✓                      | 5.3M / 11.3M                       |
+| `p5@1.0.0`             | 8.9M → 3.8M ✓                              | 24.6M → 7.9M ✓                       | 3.6M / 7.7M                        |
+| `three@0.124.0`        | 8.5M → 3.6M ✓                              | 23.5M → 7.6M ✓                       | 3.5M / 7.4M                        |
+| `tone@14.8.15`         | 4.0M → 2.0M ✓                              | 11.2M → 4.0M ✓                       | 2.0M / 3.9M                        |
+| `p5@` (CDN)            | 4.8M → 3.9M ✓                              | 8.5M → 4.9M ✓                        | 3.9M / 5.0M                        |
+| `regl@2.1.0`           | 1.8M → 1.1M ✓                              | 4.8M → 1.9M ✓                        | 1.1M / 1.9M                        |
+| `babylon@6.36.0` (CDN) | 1.8M → 1.0M ✓                              | 5.0M → 1.9M ✓                        | 1.0M / 1.9M                        |
+
+The other Sepolia check tokens render in under 1.1M either way. Every token's two outputs are
+byte-identical (see "Verification").
 
 **Where the gas goes.** Reading the bytes is cheap: FileDataReader reads all of Babylon's gzip in
-2.5M, against 39.5M joining `FileStore.readChunk`, and base64-encodes it in its own frame for about
-16 more gas per gzip byte (17.2M in all). After that, the generator copies the document several
-times in one frame whose memory cost is quadratic:
+2.5M, against 39.5M joining `FileStore.readChunk`. It base64-encodes them in its own frame for about
+16 more gas per gzip byte (17.2M in all). Memory costs `3w + w²/512` gas for `w` words in each call
+frame. Assembled through ScriptyBuilderV2, the 1.2 MB of base64 sat about five times in the
+generator's frame (FileDataReader's return data, the request's ABI encoding, ScriptyBuilder's
+return data and its decoding, the return value's encoding) and three more times in
+ScriptyBuilder's. Assembled in place, it sits once in each frame it passes through:
 
-- the dependency's base64 into the HTML request;
-- ScriptyBuilder's assembly;
-- for the data URI, the whole HTML base64-encoded again.
+- the generator's, about 2.9M for Babylon's document;
+- the proxy's, which copies the return data before returning it;
+- the caller's: `GasProbeMock` here, and any contract that renders on chain.
 
-Dependencies the registry stored before render at about their old cost or slightly less
-(p5@1.0.0: 9.5M → 9.3M), although the registry held their scripts already base64-encoded and each
-render now encodes the gzip bytes.
+A direct `eth_call` pays only the first two. The data URI adds a base64 encoding of the whole
+document, at about 16.6 gas per byte (about 20M for Babylon), and memory for its 1.6 MB.
 
-**The read path.** Three alternatives were measured against this PR's path with an earlier
-FileDataReader build, before its base64 encoder became word-at-a-time; full numbers are in the PR. This PR is cheapest on every token:
+Dependencies the registry stored before render well under their old cost (p5@1.0.0: 9.5M → 4.0M,
+tone@14.8.15: 6.5M → 3.6M), although the registry held their scripts already base64-encoded and
+each render now encodes the gzip bytes.
 
-|                        | Read path                                                     | Babylon `getTokenHtml` | Compared with this PR        |
-| ---------------------- | ------------------------------------------------------------- | ---------------------- | ---------------------------- |
-| this PR                | one call to FileDataReader, its return value decoded in place | 110.7M                 | —                            |
-| first draft of this PR | `FileStore.readChunk` per chunk                               | 242.3M                 | —                            |
-| alternative            | the same SSTORE2 read inlined in the generator                | —                      | 2–23% dearer on every render |
-| alternative            | a plain high-level call to FileDataReader                     | —                      | up to 28M more (Babylon)     |
+**The read path.** Three alternatives were measured against this upgrade's read path with an
+earlier FileDataReader build, before its base64 encoder became word-at-a-time; full numbers are in
+the PR that made this change (ArtBlocks/artblocks-contracts#2035). That read path is cheapest on
+every token:
+
+|               | Read path                                                     | Babylon `getTokenHtml` (assembled through ScriptyBuilderV2) | Compared with this read path |
+| ------------- | ------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------- |
+| this upgrade  | one call to FileDataReader, its return value decoded in place | 110.7M                                                      | —                            |
+| a first draft | `FileStore.readChunk` per chunk                               | 242.3M                                                      | —                            |
+| alternative   | the same SSTORE2 read inlined in the generator                | —                                                           | 2–23% dearer on every render |
+| alternative   | a plain high-level call to FileDataReader                     | —                                                           | up to 28M more (Babylon)     |
 
 The reader base64-encodes in its own call frame, away from the generator's growing memory.
 
@@ -227,16 +300,16 @@ The reader base64-encodes in its own call frame, away from the generator's growi
   and Tenderly still refused Sepolia `eth_call`s past 2^24, while a geth v1.17.8 node
   (`rpc.sepolia.ethpandaops.io`) ran a 24.7M-gas p5@1.0.0 data URI render.
 
-Within 2^24, `getTokenHtml` renders every measured token that inlines up to about 170 KB of gzip
-(p5@1.0.0, three@0.124.0 and lighter), and the data URI every token up to about 85 KB (paper,
-tone and lighter). Both limits
-shrink by the project script's own cost.
+Within 2^24, `getTokenHtml` renders every measured token that inlines up to about 344 KB of gzip
+(aframe and lighter), and the data URI every token up to about 243 KB (p5@1.9.0 and lighter). Both
+limits shrink by the project script's own cost.
 
-- The `babylon@5.0.0`, `aframe@1.2.0`, `p5@1.9.0` and `three@0.160.0` tokens above therefore do not
-  render in one `eth_call` on an RPC that still applies 2^24; they do on a fixed one. (On Sepolia, a
-  lighter p5@1.9.0 project renders in 14.6M; its three@0.160.0 token takes 17.4M.) On mainnet the
-  binding limit stays the RPC's cap. `three@0.160.0` does not fit 2^24 even today, from its
-  project script alone.
+- The `babylon@5.0.0` token (both renders), `aframe@1.2.0`'s data URI and mainnet's `three@0.160.0`
+  token (from its project script, which does not fit 2^24 even today) therefore do not render in
+  one `eth_call` on an RPC that still applies 2^24; they do on a fixed one. On Sepolia every check
+  token fits, data URIs included (p5@1.9.0 5.6M / 11.7M, three@0.160.0 9.0M / 14.9M).
+- On mainnet the binding limit stays the RPC's cap. Babylon's data URI needs 49.3M in a direct
+  `eth_call`, just under publicnode's and drpc's ~50M, and its HTML 24.0M.
 - The registry's indexed slices (`getDependencyScript`) and FileDataReader's range reads page any
   file in calls that each fit 2^24, for in-transaction callers and low-cap RPCs.
 - A paged render API for whole tokens is a separate decision (see "Open items").
@@ -247,6 +320,9 @@ shrink by the project script's own cost.
 
 - `test/dependency-registry/DependencyRegistryV0.test.ts`: 135 passing.
 - `test/generator/GenArt721GeneratorV0.test.ts`: 55 passing.
+- `test/generator/GenArt721GeneratorV0.differential.test.ts`: 14 passing, 326 byte-for-byte
+  comparisons with `GenArt721GeneratorV0ScriptyReferenceMock`.
+- `test/generator/InPlaceDocument.test.ts`: 10 passing.
 
 Mock ABX FS contracts are placed at their canonical addresses with `hardhat_setCode`. The FileStore
 mock keeps its chunks as SSTORE2 code, and the FileDataReader mock implements whole-file and range
@@ -273,14 +349,59 @@ The generator suite covers:
 - the codec guard and propagation of read failures;
 - the pinned `ABXFS_FILE_DATA_READER`.
 
+**In-place assembly against ScriptyBuilderV2.** `GenArt721GeneratorV0ScriptyReferenceMock` is the
+generator as it first was in this upgrade, assembling through ScriptyBuilderV2. It is unchanged but
+for its name, header and an import path, and is never deployed. The differential suite configures
+both identically. It requires the same raw return data, or revert data, from `getTokenHtml`,
+`getTokenHtmlBase64EncodedDataUri`, `getProjectScript` and `getDependencyScript`:
+
+- for dependencies inlined (small and large, uneven chunks), CDN-only, without a CDN, unregistered,
+  and ES modules with an ABX FS file set;
+- for every project script tag type, and canvas before, after and absent;
+- for flex V3 assets of every type (zero, one and many dependency registry assets, and
+  `#web3call_contract#`) and a flex V2 core;
+- on V0, V1, V2 and V3 cores, compressed, multi-chunk and empty scripts;
+- for document lengths of every remainder modulo 3, which the data URI's padding depends on;
+- with malformed return data from FileDataReader, the universal bytecode storage reader and a
+  legacy core, and failed calls.
+
+It also checks that the ABI is identical, that OpenZeppelin's upgrade validation passes against the
+reference's storage layout, and that rendering no longer reads `scriptyBuilder`. The one difference
+is a returned string of 2^64 bytes or more, which no contract read here returns: the ABI decoder
+panics (0x41), and the generator reverts with no data. The test asserts it.
+
+`InPlaceDocument.test.ts` ports FileDataReader's encoder suite (every six-bit value at every
+position of a step, every single bit, every length to 1,000, random inputs, every alignment). Each
+case runs in place, with junk around it, against Node's base64. It also checks returned documents
+and data URIs byte for byte against `abi.encode`, over dirty memory.
+
 **Fork rehearsals** (`scripts/abxfs-dependencies/fork-verify.ts`, on Sepolia and on mainnet):
 
 - OpenZeppelin `validateUpgrade` passes for the registry and every generator, against
   `.openzeppelin/<network>.json`.
 - All 13 files are present, gzip, and decode to their SHA-256 on both networks' ABX FS.
-- FileDataReader deploys through the keyless deployer at its canonical address.
+- FileDataReader is deployed at its canonical address on both networks at the blocks used here; the
+  rehearsal deploys it through the keyless deployer where it is missing.
+- On sepolia the staging generator, whose ScriptyBuilder setting reverts every render today,
+  renders exactly what the dev generator does from step 1 on, since the generator no longer reads
+  that setting.
 - The full rollout is then rendered and checked token by token, as described in the script's header
   and the PR.
+
+**Fork comparison with ScriptyBuilderV2 assembly** (`scripts/abxfs-dependencies/fork-compare-generators.ts`).
+After both rollout steps on a fork, each generator proxy is compared with a reference deployed with
+the proxy's settings. Raw return or revert data must be identical for `getTokenHtml`,
+`getTokenHtmlBase64EncodedDataUri` and `getProjectScript`:
+
+- mainnet, block 26,537,757: every check token, plus token 0 of one project on each supported core
+  that has a token, and of 12 projects on cores with 20 or more (238 tokens on 147 cores, 18
+  dependencies, documents up to 1.3 MB); 753 comparisons, 0 differences. 235 tokens render; 3, on a core with no dependency set, revert
+  alike;
+- sepolia, block 12,252,555, both generators: 98 tokens on 25 cores; 640 comparisons, 0
+  differences.
+
+`getDependencyScript` matches for every AB500 dependency, and document lengths cover every
+remainder modulo 3 on both networks.
 
 **2^24 method.** The method was checked against live Sepolia. The dev generator's p5@1.0.0 token
 renders `getTokenHtml` and reverts on the data URI, both through Alchemy (reth, which still applies
@@ -289,15 +410,17 @@ the same data URI.
 
 ## Open items
 
-- **Renders over 2^24.** Babylon, aframe, p5@1.9.0 and three@0.160.0 tokens, plus most data URIs,
-  do not fit EIP-8037's transaction budget, and fail as `eth_call`s on Sepolia RPCs whose client
-  still applies it (reth until its fix ships, Tenderly). Off-chain renders through a fixed RPC are
-  bounded by its own cap, as on mainnet today.
+- **Renders over 2^24.** Babylon's renders, aframe's data URI and mainnet's three@0.160.0 token
+  do not fit EIP-8037's transaction budget, and fail as `eth_call`s on RPCs whose client still
+  applies it to `eth_call` (reth until its fix ships, Tenderly). Off-chain renders through a fixed
+  RPC are bounded by its own cap, as on mainnet today; Babylon's data URI (49.3M direct) is just
+  under the ~50M some RPCs allow.
   - A paged or multi-call render API, or pre-encoded base64 files, are decisions this PR does not
     make. The registry's indexed slices and FileDataReader's range reads already page any file.
-- **FileDataReader must be deployed** on each network before step 1. Deploying it on mainnet is an
-  ABX FS maintainer's go-ahead. Its address is compiled into both contracts, through
-  `AbxfsCanonical`, so a new FileDataReader means new implementations.
+- **FileDataReader must be deployed** on each network before step 1. At the fork blocks used for
+  the measurements above it was already deployed at its canonical address on mainnet and Sepolia.
+  Its address is compiled into both contracts, through `AbxfsCanonical`, so a new FileDataReader
+  means new implementations.
 - **ABX's `AbxGenerator`** will start inlining AB500 libraries named through the Art Blocks
   registry, because `getDependencyScript` now serves them. Its own render gas then follows the
   table above. ABX tooling reads `availableOnChain && scriptCount > 0`, which this keeps consistent.
