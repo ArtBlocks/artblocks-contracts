@@ -1,5 +1,27 @@
 # @artblocks/contracts
 
+## 1.7.0
+
+### Minor Changes
+
+- cc544c7: ABX FS-only dependency registry. A dependency is on chain if and only if it has an ABX FS file: `DependencyRegistryV0` stores no scripts, and `GenArt721GeneratorV0` inlines each dependency's gzip ABX FS file, read through the ABX FS FileDataReader.
+
+  ABI changes:
+
+  - Removed from `IDependencyRegistryV0` / `DependencyRegistryV0`: `addDependencyScript`, `updateDependencyScript`, `addDependencyScriptPointer`, `updateDependencyScriptPointer`, `removeDependencyLastScript`, `getDependencyScriptBytecodeAddress` and `getDependencyScriptBytecodeStorageVersion`.
+  - `DependencyScriptUpdated` stays declared, so indexers keep decoding the events already on chain; nothing emits it.
+  - `getDependencyDetailsV2`'s `DependencyDetails` replaces `scriptCount` with `abxfsFileCid`; `availableOnChain` means the dependency has an ABX FS file.
+
+  Added: `updateDependencyAbxfsFileCid` (refuses a CID that is not a gzip file on the chain's ABX FS), `getDependencyAbxfsFileCid`, the `DependencyAbxfsFileCidUpdated` event, `GenArt721GeneratorV0.ABXFS_FILE_DATA_READER`, and the `IAbxfsFileStore` and `IAbxfsFileDataReader` interfaces.
+
+  Kept with the same ABI for deployed consumers (ABX's renderer): `getDependencyDetails` (`availableOnChain` from the ABX FS file, `scriptCount` = slice count), `getDependencyScriptCount`, and `getDependencyScript`, which now serves the ABX FS file as base64 slices of 24,576 bytes that concatenate to the file's base64.
+
+### Patch Changes
+
+- 85e3094: `GenArt721GeneratorV0` assembles each token's HTML itself, in one buffer, instead of through an external call to ScriptyBuilderV2. ABX FS dependency files, the gunzip script and project script chunks are copied straight from return data into their place in the document, the document is returned in place, and the data URI is base64-encoded in place (with ABX FS FileDataReader's word-at-a-time encoder, in the new `InPlaceDocument` library). Older cores' project script chunks are joined without `string.concat`'s copy per chunk. Rendering gas drops several-fold for tokens with large inlined dependencies; output is byte-identical.
+
+  No ABI or storage layout change: `scriptyBuilder`, `updateScriptyBuilder` and `ScriptyBuilderUpdated` remain, though rendering no longer reads `scriptyBuilder`. Adds test-only mocks, including `GenArt721GeneratorV0ScriptyReferenceMock` (the previous generator, kept to compare against).
+
 ## 1.6.0
 
 ### Minor Changes
