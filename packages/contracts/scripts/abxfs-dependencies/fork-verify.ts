@@ -20,7 +20,9 @@
  *   2. Baseline: every check token on every generator, with render gas.
  *   3. Step 1 batch (all proxies at once, the planner 1_upgrade.ts uses). Until step 2, each
  *      dependency inlined until now must render from its preferred CDN instead, with no other
- *      change, and every other token must be byte-identical.
+ *      change, and every other token must be byte-identical. On sepolia the staging generator,
+ *      whose ScriptyBuilder setting reverts every baseline render, must already render exactly
+ *      what the dev generator does: the new generator does not read that setting.
  *   4. The registry refuses an absent CID, a directory, and a file that is not gzip.
  *   5. Step 2 calls (the planner 2_set-abxfs-files.ts uses), sent from the superAdmin; re-planning
  *      finds nothing left.
@@ -49,7 +51,6 @@ import {
   AB500_ABXFS_FILES,
   AB500_ABXFS_ROOT,
   ABXFS_CANONICAL_FILE_STORE,
-  ABXFS_FILE_DATA_READER,
   CHECK_TOKENS,
   CheckToken,
   GENERATOR_CONFIG_FIXES,
@@ -57,11 +58,12 @@ import {
 import { verifyAbxfsFile } from "./abxfs";
 import { planAbxfsFileCalls } from "./plan";
 import { planUpgradeBatch, readCdnWindow } from "./upgrade-batch";
-
-const KEYLESS_CREATE2_DEPLOYER = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
-const FILE_DATA_READER_SALT = ethers.utils.id("abx-fs/file-data-reader");
-const CALL_GAS = 2_000_000_000;
-const EXECUTION_CAP = 16_777_216; // 2^24, EIP-7825 / EIP-8037
+import {
+  CALL_GAS,
+  EXECUTION_CAP,
+  ensureFileDataReader,
+  impersonate,
+} from "./fork";
 
 // token data carries a block-height-dependent #web3call# payload; masked before comparing
 const TOKEN_DATA_PAYLOAD = /#web3call#[A-Za-z0-9+/=]+/g;
@@ -92,18 +94,6 @@ function firstDifference(a: string, b: string): string {
   return `offset ${i}: expected ${context(a)}, got ${context(b)}`;
 }
 
-async function impersonate(address: string) {
-  await network.provider.request({
-    method: "hardhat_impersonateAccount",
-    params: [address],
-  });
-  await network.provider.send("hardhat_setBalance", [
-    address,
-    "0x56BC75E2D63100000",
-  ]);
-  return ethers.provider.getSigner(address);
-}
-
 async function expectRevert(
   label: string,
   promise: Promise<unknown>,
@@ -122,48 +112,6 @@ async function expectRevert(
     return;
   }
   throw new Error(`${label}: expected a revert with "${reason}"`);
-}
-
-/** Deploys the canonical FileDataReader on the fork if the network does not have it yet. */
-async function ensureFileDataReader() {
-  if ((await ethers.provider.getCode(ABXFS_FILE_DATA_READER)) !== "0x") {
-    console.log(
-      `   FileDataReader already deployed at ${ABXFS_FILE_DATA_READER}`
-    );
-    return;
-  }
-  const initcodePath = process.env.FILE_DATA_READER_INITCODE;
-  if (!initcodePath) {
-    throw new Error(
-      `No FileDataReader at ${ABXFS_FILE_DATA_READER} on this network: set FILE_DATA_READER_INITCODE ` +
-        `to a file holding its init code (creation code with constructor arguments, hex) to deploy it on the fork.`
-    );
-  }
-  const initcode = fs.readFileSync(initcodePath, "utf8").trim();
-  const predicted = ethers.utils.getCreate2Address(
-    KEYLESS_CREATE2_DEPLOYER,
-    FILE_DATA_READER_SALT,
-    ethers.utils.keccak256(initcode)
-  );
-  if (predicted !== ethers.utils.getAddress(ABXFS_FILE_DATA_READER)) {
-    throw new Error(
-      `That init code lands at ${predicted}, not the canonical ${ABXFS_FILE_DATA_READER}.`
-    );
-  }
-  const [funder] = await ethers.getSigners();
-  await (
-    await funder.sendTransaction({
-      to: KEYLESS_CREATE2_DEPLOYER,
-      data: ethers.utils.hexConcat([FILE_DATA_READER_SALT, initcode]),
-      gasLimit: 15_000_000,
-    })
-  ).wait();
-  if ((await ethers.provider.getCode(ABXFS_FILE_DATA_READER)) === "0x") {
-    throw new Error("FileDataReader deployment failed");
-  }
-  console.log(
-    `   deployed FileDataReader at ${ABXFS_FILE_DATA_READER} through the keyless deployer`
-  );
 }
 
 async function main() {
@@ -347,8 +295,25 @@ async function main() {
   }
   const gap = await renderAll();
   let failures = 0;
+  // A generator whose ScriptyBuilder setting step 2 repairs reverts every baseline render. The new
+  // generator assembles documents itself and does not read that setting, so from step 1 on it must
+  // render exactly what the first (working) generator does.
+  const fixedGenerators = new Set(
+    (GENERATOR_CONFIG_FIXES[networkName] ?? []).map((f) =>
+      ethers.utils.getAddress(f.generator)
+    )
+  );
   generators.forEach((g, gi) =>
     tokens.forEach((t, ti) => {
+      if (fixedGenerators.has(g.address) && gi > 0) {
+        if (!gap[gi][ti].ok || htmlOf(gap[0][ti]) !== htmlOf(gap[gi][ti])) {
+          failures++;
+          console.log(
+            `   FAIL ${g.label} ${t.dependency}: differs from ${generators[0].label}: ${firstDifference(htmlOf(gap[0][ti]), htmlOf(gap[gi][ti]))}`
+          );
+        }
+        return;
+      }
       const b = before[gi][ti];
       let expected = htmlOf(b);
       if (b.ok && inlinedToday.has(t.dependency)) {
@@ -379,6 +344,13 @@ async function main() {
   console.log(
     `   ok  between steps 1 and 2, ${Array.from(inlinedToday.keys()).join(", ")} render from their CDN; everything else byte-identical`
   );
+  for (const g of generators.filter(
+    (g, gi) => fixedGenerators.has(g.address) && gi > 0
+  )) {
+    console.log(
+      `   ok  ${g.label}, which reverted every render before, renders exactly what ${generators[0].label} does`
+    );
+  }
 
   // 4. the registry refuses files it cannot serve
   console.log(
@@ -491,11 +463,6 @@ async function main() {
     );
     console.log(`   wrote before/after HTML to ${dumpDir}\n`);
   }
-  const fixedGenerators = new Set(
-    (GENERATOR_CONFIG_FIXES[networkName] ?? []).map((f) =>
-      ethers.utils.getAddress(f.generator)
-    )
-  );
   const rows: string[] = [];
   generators.forEach((g, gi) =>
     tokens.forEach((t, ti) => {

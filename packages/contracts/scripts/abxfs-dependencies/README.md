@@ -42,7 +42,8 @@ becomes the inlined ABX FS file, which must decode to the expected library.
 It also checks that:
 
 - the registry refuses an absent CID, a directory, and a file without a codec;
-- the repaired staging generator (sepolia) renders exactly what the dev generator does;
+- the staging generator (sepolia), whose ScriptyBuilder setting reverts every render today,
+  renders exactly what the dev generator does from step 1 on;
 - the registry's indexed slices of the largest file decode to it.
 
 Each render is classified against 2^24 of execution gas: EIP-8037's transaction budget (live on
@@ -51,6 +52,25 @@ Sepolia RPCs on clients without the eth_call fix (reth until it ships) still app
 The fork repeats each call with a 16,777,216 gas limit, which is the same budget, because a view
 creates no state. `DUMP_DIR` writes
 each token's HTML before and after, to open in a browser.
+
+### Compare the generator with its previous implementation
+
+```bash
+FORK_NETWORK=mainnet FORK_RPC_URL=<mainnet RPC> \
+  FILE_DATA_READER_INITCODE=<path to a file holding FileDataReader's init code, hex> \
+  [SAMPLE_PER_CORE=<n>] [SAMPLE_LARGE_CORE=<n>] [SHARD=<i>/<n>] [REPORT=<file.json>] \
+  yarn hardhat run scripts/abxfs-dependencies/fork-compare-generators.ts
+```
+
+`GenArt721GeneratorV0` assembles each token's HTML in one buffer and returns it in place.
+`GenArt721GeneratorV0ScriptyReferenceMock` is the generator as it was before, assembling through
+ScriptyBuilderV2, kept for this comparison. On a fork, after both rollout steps, the script deploys a
+reference for each generator proxy, with the proxy's settings. Both must return the same bytes, or
+revert with the same bytes, for `getTokenHtml`, `getTokenHtmlBase64EncodedDataUri` and
+`getProjectScript`. The tokens are every check token, plus token 0 of a sample of projects on every
+core contract the registry supports. `getDependencyScript` is compared for every AB500 dependency.
+The script then upgrades each proxy to the reference in a snapshot and prints the check tokens' gas
+before and after. `SHARD` splits the sample between parallel runs.
 
 ## 1. Upgrade every registry and generator proxy, in one batch
 
@@ -82,7 +102,8 @@ to the SHA-256 in `config.ts`. It then plans, from the registry's AdminACL `supe
 
 - one `updateDependencyAbxfsFileCid` per dependency;
 - the zdog preferred-CDN pin;
-- on sepolia, the staging generator's `updateScriptyBuilder` fix.
+- on sepolia, the staging generator's `updateScriptyBuilder` fix (rendering no longer reads
+  `scriptyBuilder`; the fix only corrects the recorded setting).
 
 A Safe superAdmin (mainnet) gets a Transaction Builder batch. Sepolia's superAdmin is an EOA, so
 the script writes the calls as JSON. With `SERVE=true` it serves a local page that sends them from

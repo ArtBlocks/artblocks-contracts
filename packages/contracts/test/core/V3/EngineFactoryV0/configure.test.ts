@@ -1,4 +1,5 @@
 import { ethers } from "hardhat";
+import { constants } from "ethers";
 import { expect } from "chai";
 import { expectRevert } from "@openzeppelin/test-helpers";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
@@ -20,60 +21,44 @@ describe(`EngineFactoryV0 Configure`, async function () {
     return config;
   }
 
-  describe("Deployment", async function () {
-    const config = await loadFixture(_beforeEach);
-    // deploy new Engine factory
-    const engineFactory = await ethers.getContractFactory(TARGET_TYPE);
-    // reverts if owner address is null
-    await expectRevert(
-      engineFactory
-        .connect(config.accounts.deployer)
-        .deploy(
-          config?.engineImplementation?.address,
-          config?.engineFlexImplementation?.address,
-          config?.coreRegistry?.address,
-          "0x0000000000000000000000000000000000000000",
-          DEFAULT_BASE_URI,
-          config?.universalReader?.address
-        ),
-      revertMessages.onlyNonZeroAddress
-    );
-    // reverts if engine implementation address is null
-    await expectRevert(
-      engineFactory
-        .connect(config.accounts.deployer)
-        .deploy(
-          "0x0000000000000000000000000000000000000000",
-          config?.engineFlexImplementation?.address,
-          config?.coreRegistry?.address,
-          config.accounts.deployer.address
-        ),
-      revertMessages.onlyNonZeroAddress
-    );
-    // reverts if engine flex implementation address is null
-    await expectRevert(
-      engineFactory
-        .connect(config.accounts.deployer)
-        .deploy(
-          config?.engineImplementation?.address,
-          "0x0000000000000000000000000000000000000000",
-          config?.coreRegistry?.address,
-          config.accounts.deployer.address
-        ),
-      revertMessages.onlyNonZeroAddress
-    );
-    // reverts if core registry address is null
-    await expectRevert(
-      engineFactory
-        .connect(config.accounts.deployer)
-        .deploy(
-          config?.engineImplementation?.address,
-          config?.engineFlexImplementation?.address,
-          "0x0000000000000000000000000000000000000000",
-          config.accounts.deployer.address
-        ),
-      revertMessages.onlyNonZeroAddress
-    );
+  describe("Deployment", function () {
+    // @dev This runs in a test, not in the describe body. Mocha does not await a describe
+    // callback, so awaiting there ran this fixture and these deployments in the background
+    // during the first tests of the run. Two setupEngineFactory runs then overlapped, both
+    // writing the same shared config. When this file ran first, its own first test failed
+    // ("Ownable: caller is not the owner") and later tests hung. Nothing awaited the assertions,
+    // and none could pass as written: three deployments omitted constructor arguments, and
+    // Ownable refuses a zero owner before the factory's own check.
+    it("reverts if a required address is zero", async function () {
+      const config = await loadFixture(_beforeEach);
+      const engineFactory = await ethers.getContractFactory(TARGET_TYPE);
+      const args = [
+        config.engineImplementation.address,
+        config.engineFlexImplementation.address,
+        config.coreRegistry.address,
+        config.accounts.deployer.address,
+        DEFAULT_BASE_URI,
+        config.universalReader.address,
+      ];
+      const withZeroAt = (index: number) =>
+        args.map((arg, i) => (i === index ? constants.AddressZero : arg));
+      // reverts if owner address is null (Ownable refuses it first)
+      await expect(
+        engineFactory.connect(config.accounts.deployer).deploy(...withZeroAt(3))
+      )
+        .to.be.revertedWithCustomError(engineFactory, "OwnableInvalidOwner")
+        .withArgs(constants.AddressZero);
+      // reverts if the engine implementation, engine flex implementation or core registry
+      // address is null
+      for (const index of [0, 1, 2]) {
+        await expectRevert(
+          engineFactory
+            .connect(config.accounts.deployer)
+            .deploy(...withZeroAt(index)),
+          revertMessages.onlyNonZeroAddress
+        );
+      }
+    });
   });
 
   describe("abandon", async function () {

@@ -9,6 +9,7 @@ import "../interfaces/v0.8.x/IGenArt721CoreTokenHashProviderV1.sol";
 import "../interfaces/v0.8.x/IGenArt721GeneratorV0.sol";
 import {IGenArt721CoreContractV3_Engine_Flex} from "../interfaces/v0.8.x/IGenArt721CoreContractV3_Engine_Flex.sol";
 import {IUniversalBytecodeStorageReader} from "../interfaces/v0.8.x/IUniversalBytecodeStorageReader.sol";
+import {IBytecodeStorageReader_Base} from "../interfaces/v0.8.x/IBytecodeStorageReader_Base.sol";
 import {IAbxfsFileDataReader} from "../interfaces/v0.8.x/IAbxfsFileDataReader.sol";
 import {AbxfsCanonical} from "../libs/v0.8.x/AbxfsCanonical.sol";
 import {IWeb3Call} from "../interfaces/v0.8.x/IWeb3Call.sol";
@@ -16,13 +17,13 @@ import {IWeb3Call} from "../interfaces/v0.8.x/IWeb3Call.sol";
 import "../libs/v0.8.x/Bytes32Strings.sol";
 import {JsonStatic} from "../libs/v0.8.x/JsonStatic.sol";
 import {ABHelpers} from "../libs/v0.8.x/ABHelpers.sol";
-import {AddressChunks} from "./AddressChunks.sol";
+import {InPlaceDocument} from "./InPlaceDocument.sol";
 
 import {Base64} from "@openzeppelin-5.0/contracts/utils/Base64.sol";
 import "@openzeppelin-4.7/contracts/utils/Strings.sol";
 import "@openzeppelin-4.8/contracts-upgradeable/proxy/utils/Initializable.sol";
 
-import {IScriptyBuilderV2, HTMLRequest, HTMLTagType, HTMLTag} from "scripty.sol/contracts/scripty/interfaces/IScriptyBuilderV2.sol";
+import {IScriptyBuilderV2} from "scripty.sol/contracts/scripty/interfaces/IScriptyBuilderV2.sol";
 
 // @dev legacy interface for V2 flex contracts - used to get external legacy asset dependencies
 interface ILegacyGenArt721CoreV2_PBAB_Flex {
@@ -46,8 +47,15 @@ interface ILegacyGenArt721CoreV2_PBAB_Flex {
  * @title GenArt721GeneratorV0
  * @author Art Blocks Inc.
  * @notice This contract is used to generate the HTML for Art Blocks tokens
- * by combining the dependency script, project script, token data. It utilizes
- * the ScriptyBuilder contract to generate the HTML.
+ * by combining the dependency script, project script, token data.
+ * @dev A token's document is `<html><head>[head tags]</head><body>[body tags]</body></html>`,
+ * the format ScriptyBuilderV2 builds, and this contract assembled it through ScriptyBuilderV2
+ * until it began assembling it itself. It gathers the document's parts first, then writes them in
+ * order into one buffer at the end of memory, copying the large ones (ABX FS dependency files, the
+ * gunzip script, the project script) straight from return data, and returns the buffer in place,
+ * base64-encoding it in place for the data URI (see InPlaceDocument). A view's memory costs
+ * quadratically in its size, and each copy of an inlined dependency multiplied it. `scriptyBuilder`
+ * is no longer read; it is kept, with its setter and event, for storage layout and ABI.
  */
 contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     using Bytes32Strings for bytes32;
@@ -72,6 +80,64 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     IAbxfsFileDataReader public constant ABXFS_FILE_DATA_READER =
         IAbxfsFileDataReader(AbxfsCanonical.FILE_DATA_READER);
 
+    // @dev The fixed text of a token's document.
+    bytes constant HTML_HEAD_OPEN = "<html><head>";
+    bytes constant STYLE_TAG =
+        "<style>html{height:100%}body{min-height:100%;margin:0;padding:0}canvas{padding:0;margin:auto;display:block;position:absolute;top:0;bottom:0;left:0;right:0}</style>";
+    bytes constant TOKEN_DATA_SCRIPT_OPEN =
+        "<script>let tokenData = JSON.parse(`";
+    // @dev decode any base64 encoded flex data in the browser while parsing the json
+    bytes constant TOKEN_DATA_SCRIPT_CLOSE =
+        '`, (key, value) => key === "data" && value !== null ? value.startsWith("#web3call#") ? Object.entries(JSON.parse(atob(value.slice(10)))).reduce((acc, [k, v]) => ((acc[atob(k)] = atob(v)), acc), {}) : atob(value) : value);</script>';
+    bytes constant HTML_HEAD_CLOSE_BODY_OPEN = "</head><body>";
+    bytes constant HTML_BODY_CLOSE = "</body></html>";
+    bytes constant SCRIPT_TAG_CLOSE = "</script>";
+    // @dev <script type="text/javascript+gzip" src="data:text/javascript;base64,[script]"></script>
+    bytes constant GZIP_DATA_URI_SCRIPT_TAG_OPEN =
+        '<script type="text/javascript+gzip" src="data:text/javascript;base64,';
+    // @dev <script src="data:text/javascript;base64,[script]"></script>
+    bytes constant DATA_URI_SCRIPT_TAG_OPEN =
+        '<script src="data:text/javascript;base64,';
+    bytes constant DATA_URI_SCRIPT_TAG_CLOSE = '"></script>';
+    bytes32 constant HTML_BASE64_DATA_URI_PREFIX = "data:text/html;base64,";
+    uint256 constant HTML_BASE64_DATA_URI_PREFIX_LENGTH = 22;
+
+    // @dev Kinds of DocumentPart.
+    uint256 constant PART_LITERAL = 0;
+    uint256 constant PART_ABXFS_FILE = 1;
+    uint256 constant PART_GUNZIP_SCRIPT = 2;
+    uint256 constant PART_PROJECT_SCRIPT = 3;
+
+    /**
+     * @dev A part of a token's document: `literal`, or content read into the document as it is
+     * written: the ABX FS file `abxfsFileCid`, base64 encoded (PART_ABXFS_FILE), the gunzip
+     * script (PART_GUNZIP_SCRIPT), or the project script (PART_PROJECT_SCRIPT).
+     */
+    struct DocumentPart {
+        uint256 kind;
+        bytes32 abxfsFileCid;
+        bytes literal;
+    }
+
+    /**
+     * @dev Where a project's script is read from, found before any of it is read: the bytecode
+     * addresses of its chunks (V3 and later cores), or the number of its chunks (older cores, read
+     * with projectScriptByIndex). Neither, for an empty script.
+     */
+    struct ProjectScriptSource {
+        address coreContract;
+        uint256 projectId;
+        address[] bytecodeChunks;
+        uint256 legacyChunkCount;
+    }
+
+    /// @dev A token's document: `parts[0 .. partCount)` in order.
+    struct TokenDocument {
+        DocumentPart[] parts;
+        uint256 partCount;
+        ProjectScriptSource projectScript;
+    }
+
     function _onlySupportedCoreContract(address coreContract) internal view {
         require(
             dependencyRegistry.isSupportedCoreContract(coreContract),
@@ -94,8 +160,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
      * @notice Initializer for the GenArt721GeneratorV0 contract.
      * @param _dependencyRegistry The address of the DependencyRegistry
      * contract to be used for retrieving dependency scripts.
-     * @param _scriptyBuilder The address of the ScriptyBuilderV2 contract
-     * to be used for generating the HTML for tokens.
+     * @param _scriptyBuilder The address of a ScriptyBuilderV2 contract. Recorded only: token
+     * HTML is assembled by this contract.
      * @param _gunzipScriptBytecodeAddress The address of the gunzip script bytecode
      * storage contract used to gunzip the dependency scripts in the browser.
      * @param _universalBytecodeStorageReader The address of the universal bytecode storage reader contract.
@@ -138,9 +204,10 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
 
     /**
      * @notice Set the ScriptyBuilder contract address.
-     * @param _scriptyBuilder The address of the ScriptyBuilderV2 contract
-     * to be used for generating the HTML for tokens.
-     * @dev This function is gated to only the DependencyRegistry AdminACL.
+     * @param _scriptyBuilder The address of a ScriptyBuilderV2 contract.
+     * @dev This function is gated to only the DependencyRegistry AdminACL. The address is
+     * recorded only: token HTML is assembled by this contract, which no longer calls it. Kept for
+     * the storage layout and ABI.
      */
     function updateScriptyBuilder(address _scriptyBuilder) external {
         _onlyDependencyRegistryAdminACL(this.updateScriptyBuilder.selector);
@@ -206,7 +273,12 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         if (abxfsFileCid == bytes32(0)) {
             return "";
         }
-        return _getAbxfsFileBase64(abxfsFileCid);
+        (uint256 doc, uint256 end) = InPlaceDocument.open();
+        return
+            InPlaceDocument.returnDocument(
+                doc,
+                _appendAbxfsFile(end, abxfsFileCid)
+            );
     }
 
     /**
@@ -224,12 +296,16 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         address coreContract,
         uint256 projectId
     ) external view returns (string memory) {
-        bytes memory projectScript = _getProjectScriptBytes(
+        ProjectScriptSource memory source = _getProjectScriptSource(
             coreContract,
             projectId
         );
-
-        return string(projectScript);
+        (uint256 doc, uint256 end) = InPlaceDocument.open();
+        return
+            InPlaceDocument.returnDocument(
+                doc,
+                _appendProjectScript(end, source)
+            );
     }
 
     /**
@@ -242,14 +318,16 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         address coreContract,
         uint256 tokenId
     ) external view returns (string memory) {
-        HTMLRequest memory htmlRequest = _getTokenHtmlRequest(
-            coreContract,
-            tokenId
+        (uint256 doc, uint256 end) = _writeTokenDocument(
+            _getTokenDocument(coreContract, tokenId)
         );
-        string memory base64EncodedHTMLDataURI = scriptyBuilder
-            .getEncodedHTMLString(htmlRequest);
-
-        return base64EncodedHTMLDataURI;
+        return
+            InPlaceDocument.returnBase64DataUri(
+                doc,
+                end,
+                HTML_BASE64_DATA_URI_PREFIX,
+                HTML_BASE64_DATA_URI_PREFIX_LENGTH
+            );
     }
 
     /**
@@ -262,13 +340,10 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         address coreContract,
         uint256 tokenId
     ) external view returns (string memory) {
-        HTMLRequest memory htmlRequest = _getTokenHtmlRequest(
-            coreContract,
-            tokenId
+        (uint256 doc, uint256 end) = _writeTokenDocument(
+            _getTokenDocument(coreContract, tokenId)
         );
-        string memory html = scriptyBuilder.getHTMLString(htmlRequest);
-
-        return html;
+        return InPlaceDocument.returnDocument(doc, end);
     }
 
     /**
@@ -353,71 +428,63 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @notice Get a dependency's ABX FS file, base64 encoded: the payload of the gzip data URI
-     * the generator inlines.
+     * @notice Append a dependency's ABX FS file, base64 encoded (the payload of the gzip data URI
+     * the generator inlines), to the document ending at `end`, copied straight from
+     * FileDataReader's return data.
+     * @param end The document's end (see InPlaceDocument).
      * @param abxfsFileCid CID of the dependency's gzip-codec ABX FS file.
-     * @return base64 The base64-encoded gzip bytes of the file.
+     * @return The document's new end.
      * @dev Reverts if `abxfsFileCid` is not a gzip-codec file on this chain's ABX FS (the
      * registry checks both when a CID is set; ABX FS content is permanent), or with the
      * FileDataReader's own error if the read fails.
-     * @dev The return value is decoded in place. A high-level call copies the returned base64
-     * twice into this frame (returndatacopy, then ABI decoding into new memory), and the
-     * whole token document is assembled in this frame, where memory cost is quadratic: for
-     * Babylon (1.2 MB of base64) the second copy costs about 28M gas, for p5 1.0.0 about 1.4M.
-     * FileDataReader returns canonical `abi.encode(mimeType, codec, outputHash, base64)`: a
-     * four-word head whose fourth word is the offset of `base64`, which is length-prefixed.
-     * The offset and length are bounds-checked against the returned size before use.
+     * @dev FileDataReader returns canonical `abi.encode(mimeType, codec, outputHash, base64)`: a
+     * four-word head whose fourth word is the offset of `base64`, which is length-prefixed. The
+     * offset and length are bounds-checked against the returned size before anything is copied.
+     * The call data is written at `end`, where the file's base64 then goes.
      */
-    function _getAbxfsFileBase64(
+    function _appendAbxfsFile(
+        uint256 end,
         bytes32 abxfsFileCid
-    ) internal view returns (string memory base64) {
-        bytes memory callData = abi.encodeCall(
-            IAbxfsFileDataReader.readFileDataBase64,
-            (abxfsFileCid, type(uint256).max, type(uint256).max)
-        );
+    ) internal view returns (uint256) {
         address reader = address(ABXFS_FILE_DATA_READER);
+        bytes4 selector = IAbxfsFileDataReader.readFileDataBase64.selector;
+        bytes32 gzipCodec = AbxfsCanonical.GZIP_CODEC;
         bytes32 codec;
         bool wellFormed;
         assembly ("memory-safe") {
-            let ptr := mload(0x40)
-            if iszero(
-                staticcall(
-                    gas(),
-                    reader,
-                    add(callData, 0x20),
-                    mload(callData),
-                    0,
-                    0
-                )
-            ) {
-                returndatacopy(ptr, 0, returndatasize())
-                revert(ptr, returndatasize())
+            // readFileDataBase64(abxfsFileCid, type(uint256).max, type(uint256).max)
+            mstore(end, selector)
+            mstore(add(end, 0x04), abxfsFileCid)
+            mstore(add(end, 0x24), not(0))
+            mstore(add(end, 0x44), not(0))
+            if iszero(staticcall(gas(), reader, end, 0x64, 0, 0)) {
+                returndatacopy(end, 0, returndatasize())
+                revert(end, returndatasize())
             }
             let size := returndatasize()
-            returndatacopy(ptr, 0, size)
             // head: [mimeType offset, codec, outputHash, base64 offset]
             if gt(size, 0x7f) {
-                codec := mload(add(ptr, 0x20))
-                let offset := mload(add(ptr, 0x60))
+                returndatacopy(0, 0x20, 0x20)
+                codec := mload(0)
+                returndatacopy(0, 0x60, 0x20)
+                let offset := mload(0)
                 if lt(offset, sub(size, 0x1f)) {
-                    let length := mload(add(ptr, offset))
+                    returndatacopy(0, offset, 0x20)
+                    let length := mload(0)
                     if iszero(gt(length, sub(sub(size, offset), 0x20))) {
                         wellFormed := 1
-                        base64 := add(ptr, offset)
-                        // claim the string's memory, rounded up to a whole word
-                        mstore(
-                            0x40,
-                            add(
-                                add(base64, 0x20),
-                                and(add(length, 0x1f), not(0x1f))
-                            )
-                        )
+                        if eq(codec, gzipCodec) {
+                            returndatacopy(end, add(offset, 0x20), length)
+                            end := add(end, length)
+                        }
                     }
                 }
             }
         }
         require(wellFormed, "ABX FS read malformed");
-        require(codec == AbxfsCanonical.GZIP_CODEC, "ABX FS file not gzip");
+        require(codec == gzipCodec, "ABX FS file not gzip");
+        InPlaceDocument.claim(end);
+        return end;
     }
 
     /**
@@ -436,21 +503,25 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @notice Get the project script for a given core contract address and
-     * project ID.
+     * @notice Find where a project's script is read from, for a given core contract address and
+     * project ID, without reading it.
      * @param coreContract The address of the core contract to retrieve
      * the project script from.
      * @param projectId The ID of the project to retrieve the script for.
-     * @return The project script stiched together from all of the script chunks.
+     * @return source The script's chunks: their bytecode addresses on V3 and later core
+     * contracts, their number on older ones.
      * @dev This function will revert if the core contract address is not
      * supported by the DependencyRegistry or if the contract at the address
      * does not implement the IGenArt721CoreProjectScriptV0 or IGenArt721CoreProjectScriptV1.
+     * The chunks are read by `_appendProjectScript`.
      */
-    function _getProjectScriptBytes(
+    function _getProjectScriptSource(
         address coreContract,
         uint256 projectId
-    ) internal view returns (bytes memory) {
+    ) internal view returns (ProjectScriptSource memory source) {
         _onlySupportedCoreContract(coreContract);
+        source.coreContract = coreContract;
+        source.projectId = projectId;
 
         // @dev Attempt to get project script info from V3 and up core contracts first.
         try
@@ -459,26 +530,18 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
             )
         returns (string memory, string memory, uint256 scriptCount) {
             if (scriptCount == 0) {
-                return "";
+                return source;
             }
 
-            address[] memory scriptBytecodeAddresses = new address[](
-                scriptCount
-            );
+            source.bytecodeChunks = new address[](scriptCount);
 
             for (uint256 i = 0; i < scriptCount; i++) {
-                scriptBytecodeAddresses[i] = IGenArt721CoreProjectScriptV1(
+                source.bytecodeChunks[i] = IGenArt721CoreProjectScriptV1(
                     coreContract
                 ).projectScriptBytecodeAddressByIndex(projectId, i);
             }
 
-            // @dev We concatenate the script chunks together with assembly
-            // in AddressChunks for gas efficiency.
-            return
-                AddressChunks.mergeChunks(
-                    scriptBytecodeAddresses,
-                    address(universalBytecodeStorageReader)
-                );
+            return source;
         } catch {
             // Noop try again for older contracts.
         }
@@ -490,22 +553,132 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                 projectId
             )
         returns (string memory, uint256 scriptCount) {
-            if (scriptCount == 0) {
-                return "";
-            }
-
-            string memory script;
-            for (uint256 i = 0; i < scriptCount; i++) {
-                string memory scriptChunk = IGenArt721CoreProjectScriptV0(
-                    coreContract
-                ).projectScriptByIndex(projectId, i);
-                script = string.concat(script, scriptChunk);
-            }
-
-            return bytes(script);
+            source.legacyChunkCount = scriptCount;
+            return source;
         } catch {
             revert("Unable to retrieve project script info");
         }
+    }
+
+    /**
+     * @notice Append a project's script, stitched together from all of its chunks, to the
+     * document ending at `end`, each chunk copied straight from return data.
+     * @param end The document's end (see InPlaceDocument).
+     * @param source The script's chunks, from `_getProjectScriptSource`.
+     * @return The document's new end.
+     * @dev A V3 core's chunk is read through the universal bytecode storage reader as
+     * AddressChunks reads it: the chunk's length from the return data's second word, its bytes
+     * from the third, and no revert data if the call fails. An older core's chunks are read with
+     * projectScriptByIndex, as a high-level call reads them (see `_appendReturnedString`), and
+     * joined in order, which `string.concat` did with a copy of the whole script per chunk.
+     */
+    function _appendProjectScript(
+        uint256 end,
+        ProjectScriptSource memory source
+    ) internal view returns (uint256) {
+        address reader = address(universalBytecodeStorageReader);
+        bytes4 readSelector = IBytecodeStorageReader_Base
+            .readFromBytecode
+            .selector;
+        address[] memory bytecodeChunks = source.bytecodeChunks;
+        for (uint256 i = 0; i < bytecodeChunks.length; i++) {
+            address chunk = bytecodeChunks[i];
+            assembly ("memory-safe") {
+                // readFromBytecode(chunk), written at the document's end
+                mstore(end, readSelector)
+                mstore(add(end, 0x04), chunk)
+                if iszero(staticcall(gas(), reader, end, 0x24, 0, 0)) {
+                    revert(0, 0)
+                }
+                // the string's length is at 0x20 and its bytes start at 0x40 (ABI spec)
+                returndatacopy(0, 0x20, 0x20)
+                let length := mload(0)
+                returndatacopy(end, 0x40, length)
+                end := add(end, length)
+            }
+            InPlaceDocument.claim(end);
+        }
+
+        bytes4 chunkSelector = IGenArt721CoreProjectScriptV0
+            .projectScriptByIndex
+            .selector;
+        address coreContract = source.coreContract;
+        uint256 projectId = source.projectId;
+        for (uint256 i = 0; i < source.legacyChunkCount; i++) {
+            assembly ("memory-safe") {
+                // projectScriptByIndex(projectId, i), written at the document's end
+                mstore(end, chunkSelector)
+                mstore(add(end, 0x04), projectId)
+                mstore(add(end, 0x24), i)
+            }
+            end = _appendReturnedString(end, coreContract, 0x44);
+        }
+        return end;
+    }
+
+    /**
+     * @notice Append the gunzip script to the document ending at `end`, copied straight from the
+     * universal bytecode storage reader's return data.
+     * @param end The document's end (see InPlaceDocument).
+     * @return The document's new end.
+     */
+    function _appendGunzipScript(uint256 end) internal view returns (uint256) {
+        address gunzipScript = gunzipScriptBytecodeAddress;
+        bytes4 readSelector = IBytecodeStorageReader_Base
+            .readFromBytecode
+            .selector;
+        assembly ("memory-safe") {
+            // readFromBytecode(gunzipScriptBytecodeAddress), written at the document's end
+            mstore(end, readSelector)
+            mstore(add(end, 0x04), gunzipScript)
+        }
+        return
+            _appendReturnedString(
+                end,
+                address(universalBytecodeStorageReader),
+                0x24
+            );
+    }
+
+    /**
+     * @notice Call `target` with the `calldataSize` bytes of call data at `end`, and append the
+     * `string` it returns to the document ending at `end`, copied straight from return data.
+     * @return The document's new end.
+     * @dev Behaves as a high-level call returning `string memory`: a failed call's revert data is
+     * forwarded, and return data the ABI decoder refuses (shorter than a word, an offset past
+     * 2^64 - 1 or the data, a length past the data) reverts with no data. (For a length of 2^64 or
+     * more the decoder panics instead; the contracts read here never return one.)
+     */
+    function _appendReturnedString(
+        uint256 end,
+        address target,
+        uint256 calldataSize
+    ) internal view returns (uint256) {
+        assembly ("memory-safe") {
+            if iszero(staticcall(gas(), target, end, calldataSize, 0, 0)) {
+                returndatacopy(end, 0, returndatasize())
+                revert(end, returndatasize())
+            }
+            let size := returndatasize()
+            if lt(size, 0x20) {
+                revert(0, 0)
+            }
+            returndatacopy(0, 0, 0x20)
+            let offset := mload(0)
+            // the offset is at most 2^64 - 1, so the sum cannot overflow
+            if or(gt(offset, 0xffffffffffffffff), gt(add(offset, 0x20), size)) {
+                revert(0, 0)
+            }
+            returndatacopy(0, offset, 0x20)
+            let length := mload(0)
+            if gt(length, sub(sub(size, offset), 0x20)) {
+                revert(0, 0)
+            }
+            returndatacopy(end, add(offset, 0x20), length)
+            end := add(end, length)
+        }
+        InPlaceDocument.claim(end);
+        return end;
     }
 
     /**
@@ -863,16 +1036,44 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @notice populates an empty HTMLTag with script information for a given dependency.
+     * @notice Adds a part to a token's document.
+     * @param document The document, memory reference; modified in place.
+     */
+    function _pushPart(
+        TokenDocument memory document,
+        uint256 kind,
+        bytes32 abxfsFileCid,
+        bytes memory literal
+    ) internal pure {
+        document.parts[document.partCount++] = DocumentPart({
+            kind: kind,
+            abxfsFileCid: abxfsFileCid,
+            literal: literal
+        });
+    }
+
+    /**
+     * @notice Adds literal text to a token's document.
+     * @param document The document, memory reference; modified in place.
+     */
+    function _pushLiteral(
+        TokenDocument memory document,
+        bytes memory literal
+    ) internal pure {
+        _pushPart(document, PART_LITERAL, bytes32(0), literal);
+    }
+
+    /**
+     * @notice Adds the script tag for a given dependency to a token's document.
      * Assumes the dependency is available on the dependencyRegistry.
      * Inlines the dependency's ABX FS file if it has one - otherwise injects script tag with src
      * pointing to the preferred CDN.
-     * @param dependencyNameAndVersion The name and version of the dependency to populate the script for.
-     * @param htmlTag The HTMLTag to populate with the script information, memory reference; modified in place.
+     * @param document The document, memory reference; modified in place.
+     * @param dependencyNameAndVersion The name and version of the dependency to add the script for.
      */
-    function _populateDependencyScriptHtmlTag(
-        bytes32 dependencyNameAndVersion,
-        HTMLTag memory htmlTag
+    function _pushDependencyScriptTag(
+        TokenDocument memory document,
+        bytes32 dependencyNameAndVersion
     ) internal view {
         // Get ABX FS file and preferred CDN for the dependency.
         IDependencyRegistryV0.DependencyDetails
@@ -883,34 +1084,39 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
 
         // If not on chain, load the script from the preferred CDN.
         if (abxfsFileCid == bytes32(0)) {
-            bool cdnAvailable = bytes(preferredCDN).length > 0;
             // If no CDN is available, we don't need to add any tags.
             // Expected for dependencies like "js@na" and "svg@na".
-            htmlTag.tagOpen = cdnAvailable
-                ? abi.encodePacked(
-                    '<script type="text/javascript" src="',
-                    preferredCDN,
-                    '">'
-                )
-                : bytes("");
-            htmlTag.tagClose = bytes(cdnAvailable ? "</script>" : "");
+            if (bytes(preferredCDN).length > 0) {
+                _pushLiteral(
+                    document,
+                    abi.encodePacked(
+                        '<script type="text/javascript" src="',
+                        preferredCDN,
+                        '">',
+                        SCRIPT_TAG_CLOSE
+                    )
+                );
+            }
         } else {
             // @dev the gunzip script inflates the gzip data URI in the browser
-            htmlTag.tagContent = bytes(_getAbxfsFileBase64(abxfsFileCid));
-            htmlTag.tagType = HTMLTagType.scriptGZIPBase64DataURI; // <script type="text/javascript+gzip" src="data:text/javascript;base64,[script]"></script>
+            _pushLiteral(document, GZIP_DATA_URI_SCRIPT_TAG_OPEN);
+            _pushPart(document, PART_ABXFS_FILE, abxfsFileCid, "");
+            _pushLiteral(document, DATA_URI_SCRIPT_TAG_CLOSE);
         }
     }
 
     /**
-     * @notice Get the HTMLRequest for a given token.
+     * @notice Get the parts of the HTML document for a given token, in order, reading nothing
+     * large: the ABX FS files, gunzip script and project script are read as the document is
+     * written (`_writeTokenDocument`).
      * @param coreContract The core contract address the token belongs to.
-     * @param tokenId The ID of the token to retrieve the HTMLRequest for.
-     * @return The HTMLRequest for the token.
+     * @param tokenId The ID of the token to retrieve the document for.
+     * @return document The token's document.
      */
-    function _getTokenHtmlRequest(
+    function _getTokenDocument(
         address coreContract,
         uint256 tokenId
-    ) internal view returns (HTMLRequest memory) {
+    ) internal view returns (TokenDocument memory document) {
         _onlySupportedCoreContract(coreContract);
 
         uint256 projectId = ABHelpers.tokenIdToProjectId(tokenId);
@@ -926,134 +1132,160 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
             memory dependencyDetails = dependencyRegistry
                 .getDependencyDetailsV2(dependencyNameAndVersion);
 
-        // @dev A raw HTML dependency stores a complete HTML document as its project script
-        // rather than a JavaScript program. Such a document must be injected verbatim -
-        // wrapping it in a script tag both breaks HTML parsing (the document's own
-        // "</script>" terminates the wrapper early) and is semantically wrong, since markup
-        // inside a script tag is never rendered.
-        bool isRawHtmlDep = dependencyDetails.projectScriptTagType ==
-            IDependencyRegistryV0.ProjectScriptTagType.RawHtml;
-
-        // Create head tags
-        // pre-fetch data to properly allocate memory for HTML tags
-        (
-            bytes memory tokenDataJson,
-            bytes32[] memory dependencyRegistryAssetNameAndVersions
-        ) = _getTokenDataAndDependencyRegistryAssets({
-                coreContract: coreContract,
-                tokenId: tokenId
-            });
-        // @dev memoize length for efficiency
-        uint256 dependencyRegistryAssetNamesAndVersionsLength = dependencyRegistryAssetNameAndVersions
-                .length;
-        // @dev length is 3 (style, tokenData, import map) + number of external asset dependencies
-        HTMLTag[] memory headTags = new HTMLTag[](
-            3 + dependencyRegistryAssetNamesAndVersionsLength
+        // Head
+        bytes32[] memory dependencyRegistryAssetNameAndVersions = _pushHead(
+            document,
+            coreContract,
+            tokenId,
+            dependencyNameAndVersion,
+            dependencyDetails
         );
-        // @dev The default style reset is omitted for raw HTML documents, which supply
-        // their own document-level styling. This matches Art Blocks' hosted generator.
-        if (!isRawHtmlDep) {
-            headTags[0].tagOpen = "<style>";
-            headTags[0]
-                .tagContent = "html{height:100%}body{min-height:100%;margin:0;padding:0}canvas{padding:0;margin:auto;display:block;position:absolute;top:0;bottom:0;left:0;right:0}";
-            headTags[0].tagClose = "</style>";
-        }
-
-        // @dev decode any base64 encoded flex data in the browser while parsing the json
-        headTags[1].tagContent = abi.encodePacked(
-            "let tokenData = JSON.parse(`",
-            tokenDataJson,
-            '`, (key, value) => key === "data" && value !== null ? value.startsWith("#web3call#") ? Object.entries(JSON.parse(atob(value.slice(10)))).reduce((acc, [k, v]) => ((acc[atob(k)] = atob(v)), acc), {}) : atob(value) : value);'
-        );
-        headTags[1].tagType = HTMLTagType.script;
-
-        // @dev An ES module dependency cannot be loaded with a plain script tag, and project
-        // scripts import it by bare specifier (e.g. `import * as THREE from "three"`). An
-        // import map maps that specifier to the dependency's URL, and must appear in the head
-        // before any module is loaded.
-        _populateImportMapHtmlTag({
-            dependencyNameAndVersion: dependencyNameAndVersion,
-            dependencyDetails: dependencyDetails,
-            htmlTag: headTags[2]
-        });
-
         for (
             uint256 i = 0;
-            i < dependencyRegistryAssetNamesAndVersionsLength;
+            i < dependencyRegistryAssetNameAndVersions.length;
             i++
         ) {
             // skip if empty (not a dependency registry asset)
-            // @dev okay to have empty html tags - they will be ignored
             if (dependencyRegistryAssetNameAndVersions[i] == bytes32(0)) {
                 continue;
             }
-            // populate head tags with dependency registry scripts
-            _populateDependencyScriptHtmlTag(
-                dependencyRegistryAssetNameAndVersions[i],
-                headTags[3 + i]
+            // dependency registry scripts go in the head
+            _pushDependencyScriptTag(
+                document,
+                dependencyRegistryAssetNameAndVersions[i]
             );
         }
+        _pushLiteral(document, HTML_HEAD_CLOSE_BODY_OPEN);
 
-        // Create body tags
-        HTMLTag[] memory bodyTags = new HTMLTag[](4);
-
+        // Body
         // Dependency script tag
         // @dev A module dependency is reached through the import map emitted in the head, so
         // emitting a script tag for it here would load the module as a classic script and
         // raise a syntax error on its `export` statements.
         if (!dependencyDetails.loadAsModule) {
-            _populateDependencyScriptHtmlTag(
-                dependencyNameAndVersion,
-                bodyTags[0]
-            );
+            _pushDependencyScriptTag(document, dependencyNameAndVersion);
         }
 
         // @dev We expect all of our dependencies to be added gzip'd and base64 encoded
         // so we need to include this so we can gunzip them in the browser.
-        bodyTags[1].name = "gunzipScripts-0.0.1.js";
-        bodyTags[1].tagType = HTMLTagType.scriptBase64DataURI; // <script src="data:text/javascript;base64,[script]"></script>
-        bodyTags[1].tagContent = bytes(
-            universalBytecodeStorageReader.readFromBytecode(
-                gunzipScriptBytecodeAddress
-            )
-        );
+        _pushLiteral(document, DATA_URI_SCRIPT_TAG_OPEN);
+        _pushPart(document, PART_GUNZIP_SCRIPT, bytes32(0), "");
+        _pushLiteral(document, DATA_URI_SCRIPT_TAG_CLOSE);
 
-        HTMLTag memory canvasTag = _createCanvasTagIfNeeded(
+        bytes memory canvasTag = _getCanvasTag(
             dependencyNameAndVersion,
             dependencyDetails.canvasTagType
         );
-
-        bytes memory projectScript = _getProjectScriptBytes(
+        document.projectScript = _getProjectScriptSource(
             coreContract,
             projectId
         );
-
-        HTMLTag memory projectScriptTag = HTMLTag({
-            tagOpen: _getProjectScriptTagOpen(dependencyDetails),
-            tagClose: isRawHtmlDep ? bytes("") : bytes("</script>"),
-            tagType: HTMLTagType.useTagOpenAndClose,
-            name: "",
-            contractAddress: address(0),
-            contractData: "",
-            tagContent: projectScript
-        });
-
-        if (
-            dependencyDetails.canvasTagType ==
-            IDependencyRegistryV0.CanvasTagType.CanvasAfterProjectScript
-        ) {
-            bodyTags[2] = projectScriptTag;
-            bodyTags[3] = canvasTag;
-        } else {
-            bodyTags[2] = canvasTag;
-            bodyTags[3] = projectScriptTag;
+        bool canvasAfterProjectScript = dependencyDetails.canvasTagType ==
+            IDependencyRegistryV0.CanvasTagType.CanvasAfterProjectScript;
+        if (!canvasAfterProjectScript) {
+            _pushLiteral(document, canvasTag);
         }
+        _pushLiteral(document, _getProjectScriptTagOpen(dependencyDetails));
+        _pushPart(document, PART_PROJECT_SCRIPT, bytes32(0), "");
+        // @dev A raw HTML document is injected verbatim, with no closing tag.
+        _pushLiteral(
+            document,
+            dependencyDetails.projectScriptTagType ==
+                IDependencyRegistryV0.ProjectScriptTagType.RawHtml
+                ? bytes("")
+                : SCRIPT_TAG_CLOSE
+        );
+        if (canvasAfterProjectScript) {
+            _pushLiteral(document, canvasTag);
+        }
+        _pushLiteral(document, HTML_BODY_CLOSE);
+    }
 
-        HTMLRequest memory htmlRequest;
-        htmlRequest.headTags = headTags;
-        htmlRequest.bodyTags = bodyTags;
+    /**
+     * @notice Allocates a token's document parts and adds the start of its head: the default
+     * style, token data and import map.
+     * @param document The document, memory reference; modified in place.
+     * @return dependencyRegistryAssetNameAndVersions The token's flex dependency registry assets,
+     * whose script tags follow in the head (zero for other assets).
+     */
+    function _pushHead(
+        TokenDocument memory document,
+        address coreContract,
+        uint256 tokenId,
+        bytes32 dependencyNameAndVersion,
+        IDependencyRegistryV0.DependencyDetails memory dependencyDetails
+    )
+        internal
+        view
+        returns (bytes32[] memory dependencyRegistryAssetNameAndVersions)
+    {
+        // pre-fetch data to properly allocate memory for the document's parts
+        bytes memory tokenDataJson;
+        (
+            tokenDataJson,
+            dependencyRegistryAssetNameAndVersions
+        ) = _getTokenDataAndDependencyRegistryAssets({
+            coreContract: coreContract,
+            tokenId: tokenId
+        });
+        // @dev at most 3 parts per external asset dependency (an inlined dependency's tag), and 13
+        // others: this head, the tag closing it, the dependency's tag (3), the gunzip script's tag
+        // (3), the canvas tag, the project script's tag (3), and the tag closing the body
+        document.parts = new DocumentPart[](
+            13 + 3 * dependencyRegistryAssetNameAndVersions.length
+        );
 
-        return htmlRequest;
+        // @dev A raw HTML dependency stores a complete HTML document as its project script
+        // rather than a JavaScript program. Such a document must be injected verbatim -
+        // wrapping it in a script tag both breaks HTML parsing (the document's own
+        // "</script>" terminates the wrapper early) and is semantically wrong, since markup
+        // inside a script tag is never rendered.
+        // @dev The default style reset is omitted for raw HTML documents, which supply
+        // their own document-level styling. This matches Art Blocks' hosted generator.
+        _pushLiteral(
+            document,
+            abi.encodePacked(
+                HTML_HEAD_OPEN,
+                dependencyDetails.projectScriptTagType ==
+                    IDependencyRegistryV0.ProjectScriptTagType.RawHtml
+                    ? bytes("")
+                    : STYLE_TAG,
+                TOKEN_DATA_SCRIPT_OPEN,
+                tokenDataJson,
+                TOKEN_DATA_SCRIPT_CLOSE,
+                // @dev An ES module dependency cannot be loaded with a plain script tag, and
+                // project scripts import it by bare specifier (e.g. `import * as THREE from
+                // "three"`). An import map maps that specifier to the dependency's URL, and must
+                // appear in the head before any module is loaded.
+                _getImportMapTag(dependencyNameAndVersion, dependencyDetails)
+            )
+        );
+    }
+
+    /**
+     * @notice Writes a token's document into one buffer at the end of memory, reading each large
+     * part into its place.
+     * @param document The token's document, from `_getTokenDocument`.
+     * @return doc The document (see InPlaceDocument).
+     * @return end The document's end.
+     */
+    function _writeTokenDocument(
+        TokenDocument memory document
+    ) internal view returns (uint256 doc, uint256 end) {
+        (doc, end) = InPlaceDocument.open();
+        // @dev nothing below allocates memory while the document is open
+        for (uint256 i = 0; i < document.partCount; i++) {
+            DocumentPart memory part = document.parts[i];
+            if (part.kind == PART_LITERAL) {
+                end = InPlaceDocument.appendBytes(end, part.literal);
+            } else if (part.kind == PART_ABXFS_FILE) {
+                end = _appendAbxfsFile(end, part.abxfsFileCid);
+            } else if (part.kind == PART_GUNZIP_SCRIPT) {
+                end = _appendGunzipScript(end);
+            } else {
+                end = _appendProjectScript(end, document.projectScript);
+            }
+        }
     }
 
     /**
@@ -1204,71 +1436,52 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @dev Helper function to populate an import map tag, which maps a module dependency's
-     * bare specifier (its name) to the URL the module is served from. Left empty for
+     * @dev Helper function to get an import map tag, which maps a module dependency's
+     * bare specifier (its name) to the URL the module is served from. Empty for
      * dependencies that are not loaded as modules.
      * @param dependencyNameAndVersion Dependency identifier of the form "name@version".
      * @param dependencyDetails Details of the dependency.
-     * @param htmlTag The HTMLTag to populate.
+     * @return The import map tag, or empty.
      */
-    function _populateImportMapHtmlTag(
+    function _getImportMapTag(
         bytes32 dependencyNameAndVersion,
-        IDependencyRegistryV0.DependencyDetails memory dependencyDetails,
-        HTMLTag memory htmlTag
-    ) internal pure {
+        IDependencyRegistryV0.DependencyDetails memory dependencyDetails
+    ) internal pure returns (bytes memory) {
         if (!dependencyDetails.loadAsModule) {
-            return;
+            return "";
         }
 
-        htmlTag.tagType = HTMLTagType.useTagOpenAndClose;
-        htmlTag.tagOpen = abi.encodePacked(
-            '<script type="importmap">{"imports":{"',
-            _getDependencyName(dependencyNameAndVersion),
-            '":"',
-            dependencyDetails.preferredCDN,
-            '"}}'
-        );
-        htmlTag.tagClose = bytes("</script>");
+        return
+            abi.encodePacked(
+                '<script type="importmap">{"imports":{"',
+                _getDependencyName(dependencyNameAndVersion),
+                '":"',
+                dependencyDetails.preferredCDN,
+                '"}}',
+                SCRIPT_TAG_CLOSE
+            );
     }
 
     /**
-     * @dev Helper function to get a canvas tag or an empty tag, per the dependency's
+     * @dev Helper function to get a canvas tag or nothing, per the dependency's
      * registry-prescribed canvas requirement.
      * @param dependencyNameAndVersion Dependency identifier, used to name the canvas element.
      * @param canvasTagType Whether a canvas is required.
-     * @return The canvas tag or an empty tag.
+     * @return The canvas tag, or empty.
      */
-    function _createCanvasTagIfNeeded(
+    function _getCanvasTag(
         bytes32 dependencyNameAndVersion,
         IDependencyRegistryV0.CanvasTagType canvasTagType
-    ) internal pure returns (HTMLTag memory) {
+    ) internal pure returns (bytes memory) {
         if (canvasTagType != IDependencyRegistryV0.CanvasTagType.NoCanvasTag) {
             return
-                HTMLTag({
-                    tagOpen: abi.encodePacked(
-                        "<canvas id='",
-                        _getDependencyName(dependencyNameAndVersion),
-                        "-canvas'>"
-                    ),
-                    tagClose: bytes("</canvas>"),
-                    tagType: HTMLTagType.useTagOpenAndClose,
-                    name: "",
-                    contractAddress: address(0),
-                    contractData: "",
-                    tagContent: ""
-                });
-        } else {
-            return
-                HTMLTag({
-                    tagOpen: "",
-                    tagClose: "",
-                    tagType: HTMLTagType.useTagOpenAndClose,
-                    name: "",
-                    contractAddress: address(0),
-                    contractData: "",
-                    tagContent: ""
-                });
+                abi.encodePacked(
+                    "<canvas id='",
+                    _getDependencyName(dependencyNameAndVersion),
+                    "-canvas'></canvas>"
+                );
         }
+        return "";
     }
 
     function _dependencyTypeToString(
