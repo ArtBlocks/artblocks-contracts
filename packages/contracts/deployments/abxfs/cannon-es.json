@@ -1,0 +1,126 @@
+{
+  "name": "cannon-es@0.20.0",
+  "description": "The cannon-es@0.20.0 build the Ethereum mainnet dependency registry stored on chain before it moved to ABX FS, stored on ABX FS so it stays on chain. Sepolia's registry stored the same build as fixed_cannon-es@0.20.0.",
+  "file": {
+    "cid": "0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a",
+    "name": "cannon-es-0.20.0.js",
+    "mimeType": "application/javascript",
+    "codec": "gzip",
+    "chunks": 2,
+    "decodedBytes": 138369,
+    "decodedSha256": "31e850f163964ecce945a2e091cfd398613d24e11b74bbdc8bae7b2db9244da6",
+    "gzipBytes": 37398,
+    "gzipSha256": "697fed09584b2c5435f6f280565273f6fd9bc7a73b655f6b4da9a214bf9cff89"
+  },
+  "source": {
+    "registry": {
+      "chainId": 1,
+      "address": "0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF",
+      "dependency": "cannon-es@0.20.0"
+    },
+    "method": "getDependencyScript slices read from the registry before its upgrade, joined, base64-decoded and gunzipped",
+    "registryGzipBytes": 37225,
+    "registryGzipSha256": "0e51af7cac6422a8bc3d7d54a63d14779f9bdc299926468cfed055b98469be18",
+    "alsoMatches": {
+      "chainId": 11155111,
+      "address": "0x5Fcc415BCFb164C5F826B5305274749BeB684e9b",
+      "dependency": "fixed_cannon-es@0.20.0",
+      "readAtBlock": 12259859
+    },
+    "note": "the decoded script is byte-identical to the registry's; it was re-gzipped with Node zlib defaults like the AB500 files, so the gzip bytes differ"
+  },
+  "storage": {
+    "tool": "@artblocks/abxfs-cli@0.3.0",
+    "command": "abxfs upload ./cannon-es-0.20.0.js --codec gzip --no-fastlz --chain <chain> --yes",
+    "codec": "gzip",
+    "fastlz": false,
+    "gzip": "Node zlib.gzipSync defaults (what the CLI stores)",
+    "contentOnly": true
+  },
+  "uploader": "0x8b7C193bdF2295912B3409A43b0384E14981DF65",
+  "uploaded": "2026-12-03",
+  "chains": {
+    "sepolia": {
+      "chainId": 11155111,
+      "transactions": [
+        "0x554eeeb041b05a898ead6369d2fda6cdac40b7cd5fbbeb41fbdaee615e0c21ae",
+        "0x57e8093831175e19a8cd5c2fdb23ed9af1324e183816852b2f6e907b7766fd51",
+        "0xf8549d911704c6c6400843e8eb98d406a9eadcfb24f3d7d3c00b39d9a6a9585b",
+        "0x458611cd092d82625fefa0b5a5f9f91ff6fb756d16242275e38c18b7a1df6f3d"
+      ],
+      "gasUsed": 60136215,
+      "feeWei": "744620300"
+    },
+    "base-sepolia": {
+      "chainId": 84532,
+      "transactions": [
+        "0xf44a836c6afe33a74cee0adf63b6b140fad317199b3b60c2c7e06362401b85c4",
+        "0x3a3c1c5c4f995b66e623fca29f88a09d70ae45dcb36f8bea030ee44955d2c12f",
+        "0x35675c423a6585d53586cb53899c1e453cd3b587dd8308efa9951e46f60e7f01"
+      ],
+      "gasUsed": 8819498,
+      "feeWei": "52925304444424"
+    },
+    "arbitrum-sepolia": {
+      "chainId": 421614,
+      "transactions": [
+        "0x1db681ffbd871dfacd385ca4bb919f5e07875c3662f67eadae2814f290b61268",
+        "0x5803436a4c3fcebca6dfe82c30041d0f0ac2dfe8b3a5dbce428e378b92958513",
+        "0xb2adbc999007cf31981462f960f8a72dd9fc5e3859682b3a2034dc1124bbf38f"
+      ],
+      "gasUsed": 8819498,
+      "feeWei": "176390203872000"
+    },
+    "robinhood-testnet": {
+      "chainId": 46630,
+      "transactions": [
+        "0xa00bcab5eb401034c3036243cf359d0e68b3de0a11fd74714c5c65f7ef4ff3d4",
+        "0x81972429be6298e609a160f65eb00bc6b13e456bb30a2e54863649fe8943c186",
+        "0xdad6d83302c2cedda514b758aa923fc729f0933674de186f0dde2224099f7b6e"
+      ],
+      "gasUsed": 8819498,
+      "feeWei": "88194980000000"
+    },
+    "base": {
+      "chainId": 8453,
+      "transactions": [
+        "0xb60523a7d280e16ceb6b7790ba9423f8936a2913036d15e78dc614d71fa133dc",
+        "0xab6e7b5e27053f80ae5985f191f1bde7928e14a1596574c41e46a7beed98bebd",
+        "0x572de0e7c59fac7717248b2d5fe64f2a3fb72189151c3a28c6952e92275d4d9d"
+      ],
+      "gasUsed": 8819498,
+      "feeWei": "52919397939738"
+    },
+    "arbitrum-one": {
+      "chainId": 42161,
+      "transactions": [
+        "0x9343a94380751858577b543785d6b191654981ecefb5b2df66581f17914f55dd",
+        "0x09707865b1c2f2ecdb5b5f58bedb4fea01d7e8656560468e1c07e2b292394743",
+        "0x7beb92cd09399c94a3f94511bbd144dd0da42ffd7eddf9bc4d9d664790a0ee10"
+      ],
+      "gasUsed": 8871723,
+      "feeWei": "178024408278000"
+    },
+    "robinhood": {
+      "chainId": 4663,
+      "transactions": [
+        "0x1e1ac64077c4b363cbe3bc92d1c0217bf6508e865c047877050a0ea6d651bdc4",
+        "0xae8b9743aa6b0fe02f64131461e7be825fbcf1a834e35b4f189cc8c1fc1b9049",
+        "0xd000e1992b5510a15b19f6b90a3d4255165d2b6670e872d3848225d9871b35eb"
+      ],
+      "gasUsed": 8841065,
+      "feeWei": "176854271590000"
+    },
+    "ethereum": {
+      "chainId": 1,
+      "transactions": [
+        "0x6c560208eb966237f0d678edf49586e1e176eb2be75be498f45156ec005747c2",
+        "0x75822b8f87661738a74e0774f9e5025652c2ad9810dd813cced41257ca981250",
+        "0x85a15f94f0b94ddfea1e75fdbd3d3a476e6789b6a3f2219f41f9617d3080700f"
+      ],
+      "gasUsed": 8819498,
+      "feeWei": "674279624262560"
+    }
+  },
+  "feeNote": "feeWei is gasUsed x effectiveGasPrice from each receipt; on Base and Robinhood it excludes the L1 data fee"
+}

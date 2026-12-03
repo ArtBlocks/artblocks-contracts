@@ -12,6 +12,11 @@
  * `sha256` is the SHA-256 of the decoded (gunzipped) file. Each one was checked against the
  * dependency's preferred CDN URL: all 13 match, zdog against the version-pinned
  * `zdog@1.1.2` URL (the registry's `zdog@1` URL now resolves to 1.1.3).
+ *
+ * `cannon-es@0.20.0` is not one of the 13: the registry stored it on chain itself before this
+ * upgrade, so it was uploaded on its own (same CLI and options, all eight ABX FS networks) to keep it
+ * on chain. Its file is the exact build the mainnet registry stored, decoded; Sepolia's
+ * `fixed_cannon-es@0.20.0` stored the same build.
  */
 
 /** ABX FS FileStore: immutable, CREATE2-deployed at this address on every supported chain. */
@@ -40,15 +45,16 @@ export const AB500_ABXFS_ROOT =
 export type AbxfsDependencyFile = {
   /** Registry dependency, "name@version". */
   dependency: string;
-  /** File name within the AB500 ABX FS directory. */
+  /** File name within the AB500 ABX FS directory, or of a file uploaded on its own (see `note`). */
   file: string;
   /** ABX FS file CID. */
   cid: string;
   /** SHA-256 of the decoded file. */
   sha256: string;
   /**
-   * Whether the rollout sets this CID on the registry. False only for ES module dependencies,
-   * which the generator never inlines.
+   * Whether the rollout sets this CID on the registry. False only for three@0.167.0, an ES module
+   * the generator loads through the import map. cannon-es is set although it is an ES module: the
+   * registry stored it on chain before this upgrade, and setting it keeps it there.
    */
   set: boolean;
   note?: string;
@@ -68,6 +74,22 @@ export const AB500_ABXFS_FILES: AbxfsDependencyFile[] = [
     cid: "0xf8ca7bcb6f5409c87668a00b6e3781a5c2bfc5d584b6956770872bf46c444dea",
     sha256: "bf49c6dd83df78f67dff170fe5eb6de849073ba1844353992930adaa4af78e2d",
     set: true,
+  },
+  {
+    dependency: "cannon-es@0.20.0",
+    file: "cannon-es-0.20.0.js",
+    cid: "0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a",
+    sha256: "31e850f163964ecce945a2e091cfd398613d24e11b74bbdc8bae7b2db9244da6",
+    set: true,
+    note: "uploaded on its own, not in the AB500 directory: the exact build the mainnet registry stored on chain before this upgrade, decoded (an ES module ending in `export{CANNON}`)",
+  },
+  {
+    dependency: "fixed_cannon-es@0.20.0",
+    file: "cannon-es-0.20.0.js",
+    cid: "0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a",
+    sha256: "31e850f163964ecce945a2e091cfd398613d24e11b74bbdc8bae7b2db9244da6",
+    set: true,
+    note: "registered on Sepolia only, where the registry stored this same build on chain",
   },
   {
     dependency: "p5@1.0.0",
