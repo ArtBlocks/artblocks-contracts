@@ -18,8 +18,9 @@ This upgrade:
 
 - puts nine CDN-only dependencies on chain;
 - moves the four dependencies the registry stored itself (`p5@1.0.0`, `three@0.124.0` on mainnet,
-  `tone@14.8.15`, `cannon-es@0.20.0`) to their ABX FS files. `cannon-es` has none, so it now loads
-  from its CDN; see "Open items".
+  `tone@14.8.15`, `cannon-es@0.20.0`) to their ABX FS files. `cannon-es` is not an AB500 library: its
+  file is the exact build the registry stored, uploaded on its own, so nothing the registry stored
+  leaves the chain.
 
 ## Change
 
@@ -164,21 +165,26 @@ Each file was checked three ways:
 
 `2_set-abxfs-files.ts` re-checks the content on the target network before planning.
 
-| Dependency            | File                          | ABX FS file CID                                                      | gzip bytes | Set               |
-| --------------------- | ----------------------------- | -------------------------------------------------------------------- | ---------- | ----------------- |
-| `aframe@1.2.0`        | `aframe-1.2.0.min.js`         | `0x4b19abdc4864b0fcc271f96dd32d4a95cd7431d5353cf39eca32c014ec42344a` | 344,012    | yes               |
-| `babylon@5.0.0`       | `babylon-5.0.0.min.js`        | `0xf8ca7bcb6f5409c87668a00b6e3781a5c2bfc5d584b6956770872bf46c444dea` | 904,335    | yes               |
-| `p5@1.0.0`            | `p5-1.0.0.min.js`             | `0xd51a97d197e052299e2ef11718c4185435ea3d14ec04ec3276c807dc5d1654d0` | 163,587    | yes               |
-| `p5@1.9.0`            | `p5-1.9.0.min.js`             | `0x844bec3f01d7c791ff6a3fde5fb5abcde35d9e615abbe0560df62ca0d7fe9578` | 243,275    | yes               |
-| `paper@0.12.15`       | `paper-0.12.15.min.js`        | `0x0d5097971b2cd7c7dc59d2213bd442d2526e45f50fe3e8ca1d6ae0cc9d439826` | 83,273     | yes               |
-| `processing-js@1.4.6` | `processing-1.4.6.min.js`     | `0xa33cd228c16aba9b2a86b472f597b94337c4dd5518b5c118ea64046be9fbf35a` | 66,156     | yes               |
-| `regl@2.1.0`          | `regl-2.1.0.min.js`           | `0xbf30a9ec155317aa59f566a10586e806aedb8fd4c81d8b3e03daed11f2446ec1` | 28,736     | yes               |
-| `three@0.124.0`       | `three-0.124.0.min.js`        | `0x9c778204e85837626dd358d1bde277a92b77aa1e0b57907d5c29ab607d2ecdde` | 159,859    | yes               |
-| `three@0.160.0`       | `three-0.160.0.min.js`        | `0xb365a3d2493703623eeaa3ed28d0bdacbc12ee85e0b68027e3466f8a4a34ffd8` | 167,719    | yes               |
-| `three@0.167.0`       | `three-0.167.0.module.min.js` | `0x46fe31692681614abe4d030fbc978b11e87c651605a1da9180dc1806da1447a5` | 170,163    | **no**, ES module |
-| `tone@14.8.15`        | `tone-14.8.15.js`             | `0x327cd7e8d6b062e9405d5c5f695818adfb6d0d3f21b03184d9dbefffc23db2cd` | 79,558     | yes               |
-| `twemoji@14.0.2`      | `twemoji-14.0.2.min.js`       | `0x30ab39eed50b480765c45231a9e0ea677847de7a3c07f482c5e6b7c7ff3cda23` | 4,196      | yes               |
-| `zdog@1.1.2`          | `zdog-1.1.2.min.js`           | `0x5ce0603da3175336e4c7a1e92d23065245f8e80e4ed6808591f94d4bb4d25890` | 7,258      | yes               |
+| Dependency                         | File                          | ABX FS file CID                                                      | gzip bytes | Set               |
+| ---------------------------------- | ----------------------------- | -------------------------------------------------------------------- | ---------- | ----------------- |
+| `aframe@1.2.0`                     | `aframe-1.2.0.min.js`         | `0x4b19abdc4864b0fcc271f96dd32d4a95cd7431d5353cf39eca32c014ec42344a` | 344,012    | yes               |
+| `babylon@5.0.0`                    | `babylon-5.0.0.min.js`        | `0xf8ca7bcb6f5409c87668a00b6e3781a5c2bfc5d584b6956770872bf46c444dea` | 904,335    | yes               |
+| `cannon-es@0.20.0`                 | `cannon-es-0.20.0.js`         | `0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a` | 37,398     | yes               |
+| `fixed_cannon-es@0.20.0` (Sepolia) | `cannon-es-0.20.0.js`         | `0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a` | 37,398     | yes               |
+| `p5@1.0.0`                         | `p5-1.0.0.min.js`             | `0xd51a97d197e052299e2ef11718c4185435ea3d14ec04ec3276c807dc5d1654d0` | 163,587    | yes               |
+| `p5@1.9.0`                         | `p5-1.9.0.min.js`             | `0x844bec3f01d7c791ff6a3fde5fb5abcde35d9e615abbe0560df62ca0d7fe9578` | 243,275    | yes               |
+| `paper@0.12.15`                    | `paper-0.12.15.min.js`        | `0x0d5097971b2cd7c7dc59d2213bd442d2526e45f50fe3e8ca1d6ae0cc9d439826` | 83,273     | yes               |
+| `processing-js@1.4.6`              | `processing-1.4.6.min.js`     | `0xa33cd228c16aba9b2a86b472f597b94337c4dd5518b5c118ea64046be9fbf35a` | 66,156     | yes               |
+| `regl@2.1.0`                       | `regl-2.1.0.min.js`           | `0xbf30a9ec155317aa59f566a10586e806aedb8fd4c81d8b3e03daed11f2446ec1` | 28,736     | yes               |
+| `three@0.124.0`                    | `three-0.124.0.min.js`        | `0x9c778204e85837626dd358d1bde277a92b77aa1e0b57907d5c29ab607d2ecdde` | 159,859    | yes               |
+| `three@0.160.0`                    | `three-0.160.0.min.js`        | `0xb365a3d2493703623eeaa3ed28d0bdacbc12ee85e0b68027e3466f8a4a34ffd8` | 167,719    | yes               |
+| `three@0.167.0`                    | `three-0.167.0.module.min.js` | `0x46fe31692681614abe4d030fbc978b11e87c651605a1da9180dc1806da1447a5` | 170,163    | **no**, ES module |
+| `tone@14.8.15`                     | `tone-14.8.15.js`             | `0x327cd7e8d6b062e9405d5c5f695818adfb6d0d3f21b03184d9dbefffc23db2cd` | 79,558     | yes               |
+| `twemoji@14.0.2`                   | `twemoji-14.0.2.min.js`       | `0x30ab39eed50b480765c45231a9e0ea677847de7a3c07f482c5e6b7c7ff3cda23` | 4,196      | yes               |
+| `zdog@1.1.2`                       | `zdog-1.1.2.min.js`           | `0x5ce0603da3175336e4c7a1e92d23065245f8e80e4ed6808591f94d4bb4d25890` | 7,258      | yes               |
+
+`cannon-es-0.20.0.js` is the exception to the CDN check: it is the build the registry itself stored, read back
+from the registry and gunzipped, not its `preferredCDN` file (`deployments/abxfs/cannon-es.md`).
 
 `zdog@1.1.2`'s `preferredCDN` floats on `zdog@1` and now serves 1.1.3. Step 2 pins it to
 `https://unpkg.com/zdog@1.1.2/dist/zdog.dist.min.js`, which serves the exact file on ABX FS. The
@@ -433,9 +439,12 @@ the same data URI.
 - **ABX's `AbxGenerator`** will start inlining AB500 libraries named through the Art Blocks
   registry, because `getDependencyScript` now serves them. Its own render gas then follows the
   table above. ABX tooling reads `availableOnChain && scriptCount > 0`, which this keeps consistent.
-- **`cannon-es@0.20.0`** (and `fixed_cannon-es@0.20.0` on Sepolia) had registry scripts but no ABX
-  FS file, so it loads from its CDN. No live project uses it, and it is an ES module the generator
-  could not run on chain anyway.
+- **`cannon-es@0.20.0`** (and `fixed_cannon-es@0.20.0` on Sepolia) stays on chain: its ABX FS file
+  decodes to the exact build the registry stored (SHA-256 `31e850f1…`). The file was regzipped with
+  Node's defaults like the AB500 files, so its gzip bytes differ from the registry's old copy; the
+  decoded script is identical. It is still an ES module the generator emits as a classic script, as
+  before this upgrade. No live project uses it; see the registry-driven rendering notes for what
+  serving it as a module would take.
 - **Browser check.** Render the babylon, three@0.160.0, regl and twemoji fork output in a desktop
   browser before the mainnet step 2. Headless Chrome could not run these, even from the CDN.
   `DUMP_DIR` writes the HTML.
