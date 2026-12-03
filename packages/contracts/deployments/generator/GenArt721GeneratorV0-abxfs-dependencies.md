@@ -18,9 +18,9 @@ This upgrade:
 
 - puts nine CDN-only dependencies on chain;
 - moves the four dependencies the registry stored itself (`p5@1.0.0`, `three@0.124.0` on mainnet,
-  `tone@14.8.15`, `cannon-es@0.20.0`) to their ABX FS files. `cannon-es` is not an AB500 library: its
-  file is the exact build the registry stored, uploaded on its own, so nothing the registry stored
-  leaves the chain.
+  `tone@14.8.15`, `cannon-es@0.20.0`) to their ABX FS files. `cannon-es` is beyond the AB500 set: its
+  file is the exact build the registry stored, so nothing the registry stored leaves the chain. It is
+  also in version 2 of the AB500 libraries project.
 
 ## Change
 
