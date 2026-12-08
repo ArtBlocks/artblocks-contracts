@@ -8,6 +8,9 @@ exists on six chains.
 - **Contents:** 13 files, 117 unique chunks, 2,422,127 stored bytes
 - **Uploaded:** 2026-11-21 (Ethereum Sepolia 2026-11-24), by `0x8b7C193bdF2295912B3409A43b0384E14981DF65`. The uploader holds no
   role over the content: ABX FS storage is ownerless and immutable.
+- **Version 2:** root `0xf019ddd3add3384d0ee7b4996eb1906fd7b279490dde8074ddb728d417ec3dac`, the same
+  13 files plus `cannon-es-0.20.0.js`, a registry library beyond the AB500 set. Published
+  2026-12-03; see [Version 2](#version-2).
 - **Published as:** project #0, "AB500 libraries", in the ABX FS org "Art Blocks",
   `0x2380EcC56B74eccb52F6AeAC7590024C9E7Fe8FE`. The org has the same address on all six chains. Its
   admin, and the project's owner, is `0x00df4E8d293d57718aac0B18cBfBE128c5d484Ef`. See
@@ -138,15 +141,16 @@ Measured before the upload:
 
 ## Org and project
 
-|              |                                                                              |
-| ------------ | ---------------------------------------------------------------------------- |
-| Org          | "Art Blocks", `0x2380EcC56B74eccb52F6AeAC7590024C9E7Fe8FE` on all six chains |
-| Org admin    | `0x00df4E8d293d57718aac0B18cBfBE128c5d484Ef` (minting: admin only)           |
-| Project      | #0, "AB500 libraries", owned by `0x00df4E8d293d57718aac0B18cBfBE128c5d484Ef` |
-| Version 1    | root `0x60cdc71765dc6954ebc3dcc4545d92a04d5a09ebd891bb02333d95ba0c39fa2d`    |
-| Presentation | ChainGateway, selection Latest                                               |
-| OrgFactory   | `0xb057b5b6641717EB85E9D8b3Ba23988E0A6d147A`                                 |
-| Salt         | `0x8b7c193bdf2295912b3409a43b0384e14981df65000000000000000000000000`         |
+|              |                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------- |
+| Org          | "Art Blocks", `0x2380EcC56B74eccb52F6AeAC7590024C9E7Fe8FE` on all six chains        |
+| Org admin    | `0x00df4E8d293d57718aac0B18cBfBE128c5d484Ef` (minting: admin only)                  |
+| Project      | #0, "AB500 libraries", owned by `0x00df4E8d293d57718aac0B18cBfBE128c5d484Ef`        |
+| Version 1    | root `0x60cdc71765dc6954ebc3dcc4545d92a04d5a09ebd891bb02333d95ba0c39fa2d`           |
+| Version 2    | root `0xf019ddd3add3384d0ee7b4996eb1906fd7b279490dde8074ddb728d417ec3dac` (current) |
+| Presentation | ChainGateway, selection Latest                                                      |
+| OrgFactory   | `0xb057b5b6641717EB85E9D8b3Ba23988E0A6d147A`                                        |
+| Salt         | `0x8b7c193bdf2295912b3409a43b0384e14981df65000000000000000000000000`                |
 
 The org was set up on 2026-11-21 (Ethereum Sepolia 2026-11-24), in the same order on every chain:
 
@@ -165,6 +169,39 @@ Project pages, using the org address in lowercase:
 
 - **Token page:** `https://fs.abx.io/projects/<chainId>/0x2380ecc56b74eccb52f6aeac7590024c9e7fe8fe/0`
 - **Live files:** `https://fs.abx.io/g/p/<chainId>/0x2380ecc56b74eccb52f6aeac7590024c9e7fe8fe/0/latest/`
+
+## Version 2
+
+Version 2 adds `cannon-es-0.20.0.js` (file CID
+`0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a`; see [`cannon-es.md`](./cannon-es.md)),
+so every library the dependency registry serves from ABX FS is in the project. The 13 AB500 entries
+are unchanged: same names, same file CIDs. Version 1 stays in the project's history.
+
+- **Root:** `0xf019ddd3add3384d0ee7b4996eb1906fd7b279490dde8074ddb728d417ec3dac`, 14 files, the same
+  on all six chains.
+- **Stored by** the uploader, content only:
+  `abxfs upload ./ab500-libs-v2 --codec gzip --no-fastlz --chain <chain> --yes`. Every file was
+  already on chain, so each chain took two transactions: one directory entry node and the directory.
+- **Published by** the project's owner, `0x00df…84Ef`, from a browser wallet: one
+  `configureTokenParam(0, "abxfs.cid", <root>)` call to the org on each chain. The project's name and
+  presentation are unchanged, and its `latest` now resolves to version 2.
+
+| Chain                       | Store: gas | Store: fee (ETH) | Publish transaction                                                  | Publish block | Publish fee (ETH) |
+| --------------------------- | ---------- | ---------------- | -------------------------------------------------------------------- | ------------- | ----------------- |
+| Base Sepolia (84532)        | 394,233    | 0.0000033        | `0x5c5db5c73c1164359746187a2ced292d86ee92d8bef29b01c523f9b4edd6edad` | 67090400      | 0.0000013         |
+| Ethereum Sepolia (11155111) | 1,755,003  | 0.00000000005    | `0xc85e42b6c7124d7f67672c51fb34bfe69a8f1c7427495851f737ab09e277e23a` | 12265933      | 0.00000000001     |
+| Base (8453)                 | 394,233    | 0.0000024        | `0x16b3652df3bdacef1e6ec15c33addc40677ee5e4b6847b234a3d4c606824dc86` | 65747989      | 0.0000017         |
+| Arbitrum One (42161)        | 395,526    | 0.0000080        | `0xbd254e71357f9d479104324e1c013b03e3277e6db5f29bf7477b9aaa207cc56e` | 529921908     | 0.0000039         |
+| Robinhood (4663)            | 394,233    | 0.0000079        | `0x656418f13a23f5534f029b270a7dd99002fd16b8b27a458d5e81b5ebe2b76570` | 129366456     | 0.0000039         |
+| Ethereum (1)                | 394,233    | 0.0000929        | `0x523365687140c36dd762581523e50a06e78fa2887f2c0dede4c2579b1c6cf2f3` | 26552865      | 0.0000820         |
+
+The store transactions are in `version2.chains` in the JSON record. Ethereum Sepolia's higher gas is
+its EIP-8037 schedule again.
+
+**Verified on every chain** after publishing: the project reads version 2 with version 1 kept in its
+history; `abxfs read <root>` lists 14 files, the 13 AB500 entries identical to version 1's; every
+file read back from chain and from the `fs.abx.io` gateway (`latest`) matches its SHA-256; and the
+token's `tokenURI` resolves.
 
 ## Not done yet
 
