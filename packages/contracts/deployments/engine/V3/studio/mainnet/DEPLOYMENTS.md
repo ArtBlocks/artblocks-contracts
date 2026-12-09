@@ -3608,3 +3608,47 @@ Date: 2024-10-03T20:31:48.898Z
         ---
       
         
+  # Batch Engine and Engine Flex Contract Deployments
+  
+  Date: 2026-12-09T19:43:49.872Z
+  
+  ## **Network:** mainnet
+  
+  ## **Environment:** prod
+  
+  **Engine Implementation:** https://etherscan.io/address/0x00000000E8227826CB865a4ee37B1300C6b6120E#code
+  
+  **Engine Flex Implementation:** https://etherscan.io/address/0x00000000824067A9E7fcB6CB084eCcd8f3Cb8399#code
+  
+  **Engine Factory:** https://etherscan.io/address/0x00000000a337ce098Bf11265176a2bDDA1f41060#code
+  
+  **Core Registry:** https://etherscan.io/address/0x2eE7B9bB2E038bE7323A119701A191c030A61ec6#code
+  
+  ---
+
+  
+        ## Deployment: Engine Flex | 0x0000009236420bE804bd20f3BeD147421C0fDBD7
+  
+        **Engine Contract:** https://etherscan.io/address/0x0000009236420bE804bd20f3BeD147421C0fDBD7#code
+        
+        **Metadata**
+        - **Starting Project Id:** 0
+        - **Artist Name:** Yoshi Sodeoka
+        - **Token Name:** Art Blocks Studio | 120
+        - **Token Ticker:** ABSTUDIO_120
+        - **Auto Approve Artist Split Proposals:** true
+        - **Render Provider Address, Primary Sales:** 0x036F3D03C1ccdde1878F01607922EA12110Ee9Bd
+        - **Platform Provider Address, Primary Sales:** 0x0000000000000000000000000000000000000000
+        - **Null Platform Provider:** true
+        - **Allow Artist Project Activation:** true
+        - **Admin ACL Contract:** 0xD9B3ee502790d259F3a3a59A2128f45C5C126691
+        - **Super Admin Address:** 0x632a997ddf40a6ee93ab1a239aa6870c90561a2f        
+
+      **Other**
+
+      - **Starting project ID:** 0
+      - **Image Bucket:** abstudio-120-mainnet
+        
+        ---
+      
+        
