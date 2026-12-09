@@ -78,6 +78,24 @@ No ABI or storage layout change. The generator grows to 19.6 KiB.
 The test-only reference the in-place generator is compared against byte for byte gets the same change, so the
 differential suite also covers the new tags.
 
+### Future module dependencies
+
+A module dependency added to the registry later is inlined the same way, with no upgrade, when:
+
+- **It is one self-contained file.** A module loaded from a `data:` URI has no location of its own, so it cannot
+  resolve a relative import (`import … from "./other.js"`) or find sibling files from `import.meta.url` (workers,
+  WebAssembly). `three@0.167.0` is one file. **three.js r171 and later are not:** their `three.module.min.js`
+  imports `./three.core.min.js`. A later three.js needs a single-file build stored on ABX FS (the two files
+  bundled into one module), or a generator change.
+- **It imports nothing else by bare specifier.** The import map holds only the project's dependency.
+- **It is the project's dependency.** A module used as a flex dependency registry asset is unchanged by this
+  upgrade: it is still given a classic script tag pointing at its CDN.
+- **Project scripts import it by the dependency's name**, e.g. `three` for `three@0.167.0`, as with the CDN import
+  map.
+
+Size scales gas and page size linearly. `three@0.167.0` (684 KB inflated) brings Gas Wars' `getTokenHtml` to about
+9.1M gas and its document from 99 KB to 326 KB.
+
 ## Rollout
 
 The order matters: if the file were set first, the registry and the data built from it would call these
@@ -110,7 +128,10 @@ projects to the CDN import map at once, without an upgrade. The previous impleme
 - **Mainnet fork** (block 26588567): 32 tokens, one per dependency across the AB500 (p5, three r124 and r160,
   Babylon, regl, Tone, Paper, Processing, A-Frame, Zdog, Twemoji, `js@na`, `svg@na`, `custom@na`,
   `js-legacy@na`) plus recent projects.
-  - After the upgrade, all 32 documents are byte-identical to before.
+  - After the upgrade, all 32 documents are byte-identical to before. Each costs 370 to 1,015 more gas to
+    render (measured at block 26593819; at most 0.1%, for a 7.8 KB document; 0.001% for the largest). The cost
+    comes from one more document part and two checks of dependency details the generator has already read. There
+    are no additional calls.
   - After the file is set, 31 of 32 are still byte-identical; the one that changes is Gas Wars.
   - All eight tokens tested from the four affected projects change as described.
   - `getOnChainStatus` reports Gas Wars' dependency as fully on chain. Its `getTokenHtml` costs about 9.1M gas.
@@ -122,16 +143,38 @@ projects to the CDN import map at once, without an upgrade. The previous impleme
     runs of the CDN page against itself, so the piece itself is not frame-deterministic.
   - Transformations du Champ: **blank after the change** (see below).
 
-## Blocker for step 3: Transformations du Champ
+## Before step 3: Transformations du Champ
 
-Transformations du Champ's project script inserts two module scripts: one imports Tone.js from cdnjs, whose UMD
-build defines a global `Tone`; the other is the main code, which imports `three` and uses `Tone`. Inserted
+Transformations du Champ's project script inserts two inline module scripts: one imports Tone.js from cdnjs, whose
+UMD build defines a global `Tone`; the other is the main code, which imports `three` and uses `Tone`. Inserted
 module scripts run in the order their imports finish loading, not the order they were inserted. With both
-libraries on a CDN, Tone.js (the smaller file) has finished first. With `three` inlined, the main code's import
-resolves at once, so it runs before Tone.js arrives and throws `Tone is not defined` (the same in all three
+libraries on a CDN, Tone.js (the smaller file) has usually finished first. With `three` inlined, the main code's
+import resolves at once, so it runs before Tone.js arrives and throws `Tone is not defined` (the same in all three
 browsers, every time).
 
-Setting `three@0.167.0`'s file switches all four projects at once, so step 3 waits until this is resolved. The
-project is not locked (28 of 128 minted), so the script can still make the main code wait for Tone.js, for
-example by inserting it from the Tone module script's `load` event, or by importing Tone.js in the main code.
+Setting `three@0.167.0`'s file switches all four projects at once, so step 3 waits until the project's script is
+updated. The project is not locked (28 of 128 minted), so the artist can still update it. The fix is one line at
+the start of the main code, which imports Tone.js from the same URL:
+
+```js
+import 'https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js';
+```
+
+A module's static imports are evaluated before its own code, so the main code always runs after Tone.js has
+defined `Tone`, whichever file arrives first. The browser fetches and evaluates a module URL once per page, so
+Tone.js still loads once. (An inline script fires no `load` event, so the main code cannot wait on the Tone.js
+script's `load` event.)
+
+The fix was tested on a mainnet fork (block 26593819):
+
+- The artist's `updateProjectScript(0, 0, …)` succeeds, using 5.26M gas. Only the script's first part changes; it
+  grows from 23,552 to 23,625 bytes.
+- Tokens #0, #1, #14 and #27 were rendered with three.js from cdnjs and from ABX FS, in Chromium, Firefox and
+  WebKit, at the top level and in a sandboxed iframe. The patched page rendered in 51 of 51 loads, including with
+  Tone.js's response delayed 2 seconds.
+- In Chromium, where the piece draws the same frame on every load, the patched page is pixel-identical to
+  today's page whenever today's page rendered.
+- The race already affects today's page: it was blank in 4 of 36 loads with no delay added, and in 3 of 3 with
+  Tone.js delayed.
+
 Steps 1 and 2 can ship before then: until step 3, every document is byte-identical to today's.
