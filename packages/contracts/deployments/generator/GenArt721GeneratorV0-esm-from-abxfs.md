@@ -124,7 +124,8 @@ projects to the CDN import map at once, without an upgrade. The previous impleme
   script and the unchanged project script), the CDN path for a module without a file, `getDependencyScript`,
   `getOnChainStatus` for a project's module and for a module flex asset. One test runs the generated loader
   against a minimal DOM and checks that the import map's `data:` URI decodes to exactly the library's bytes.
-- **Differential suite:** 432 byte-for-byte comparisons with the reference, which carries the same change.
+- **Differential suite:** 567 byte-for-byte comparisons with the reference, which carries the same change.
+  They include `getOnChainStatus` for every token shape, for a project's module dependency and a module flex asset.
 - **Mainnet fork** (block 26588567): 32 tokens, one per dependency across the AB500 (p5, three r124 and r160,
   Babylon, regl, Tone, Paper, Processing, A-Frame, Zdog, Twemoji, `js@na`, `svg@na`, `custom@na`,
   `js-legacy@na`) plus recent projects.

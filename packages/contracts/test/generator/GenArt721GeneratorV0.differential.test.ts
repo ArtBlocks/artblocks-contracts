@@ -37,11 +37,11 @@ import { GUNZIP_SCRIPT_BASE64 } from "../../scripts/util/constants";
  * ScriptyBuilderV2. GenArt721GeneratorV0ScriptyReferenceMock is that generator, unchanged. These
  * tests configure both identically and require byte-identical raw return data from every public
  * function that changed (getTokenHtml, getTokenHtmlBase64EncodedDataUri, getProjectScript,
- * getDependencyScript), or identical revert data, across every token shape:
+ * getDependencyScript, getOnChainStatus), or identical revert data, across every token shape:
  *
  * - no dependency script, and CDN-only dependencies (js@na, svg@na, an unregistered dependency);
  * - inlined gzip dependencies, small and large, split at uneven chunk boundaries;
- * - ES module dependencies (import map; an ABX FS file set but not inlined);
+ * - ES module dependencies (inlined through an import map from their ABX FS file);
  * - ClassicScript, Module, SpecialType and RawHtml project script tags; canvas before, after, none;
  * - flex external asset dependencies: IPFS, ARWEAVE, ONCHAIN, ART_BLOCKS_DEPENDENCY_REGISTRY
  *   (zero, one and many: inlined, CDN, no CDN, unregistered, module) and #web3call_contract#;
@@ -109,7 +109,7 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
   const P5 = "p5@1.0.0"; // inlined, small gzip, uneven chunks
   const BIG = "big@1.0.0"; // inlined, large incompressible gzip
   const CDN_ONLY = "cdnonly@1.0.0";
-  const MODULE = "three@0.167.0"; // ES module, ABX FS file set but never inlined
+  const MODULE = "three@0.167.0"; // ES module, inlined through an import map
   const SPECIAL = "paper@0.12.15"; // SpecialType text/paperscript, canvas after
   const NO_CDN = "nocdn@1.0.0"; // registered, no CDN, no file
   const UNREGISTERED = "unregistered@9.9.9";
@@ -276,8 +276,8 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
     );
 
   /**
-   * Compares a token's HTML, data URI and project script; checks the data URI is the HTML's; and
-   * returns the HTML.
+   * Compares a token's HTML, data URI, project script and project's on-chain status; checks the
+   * data URI is the HTML's; and returns the HTML.
    */
   async function compareToken(
     config: DifferentialConfig,
@@ -293,12 +293,9 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
       [core, tokenId],
       label
     );
-    await same(
-      config,
-      "getProjectScript",
-      [core, BigNumber.from(tokenId).div(ONE_MILLION)],
-      label
-    );
+    const projectId = BigNumber.from(tokenId).div(ONE_MILLION);
+    await same(config, "getProjectScript", [core, projectId], label);
+    await same(config, "getOnChainStatus", [core, projectId], label);
     expect(html.ok, `${label}: renders`).to.equal(expectSuccess);
     if (!html.ok) return undefined;
     const htmlBytes = decodeBytes(html.data);

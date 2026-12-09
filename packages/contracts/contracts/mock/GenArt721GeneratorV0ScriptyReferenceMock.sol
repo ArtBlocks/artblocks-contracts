@@ -303,7 +303,8 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             .getDependencyNameAndVersionForProject(coreContract, projectId)
             .stringToBytes32();
         dependencyFullyOnChain = _getIsDependencyOnChain(
-            dependencyNameAndVersion
+            dependencyNameAndVersion,
+            true
         );
 
         // iterate over project's flex dependencies to check if they are fully on-chain
@@ -344,7 +345,8 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
                             .cid
                             .stringToBytes32();
                     bool currentDependencyFullyOnChain = _getIsDependencyOnChain(
-                            currentDependencyNameAndVersion
+                            currentDependencyNameAndVersion,
+                            false
                         );
                     if (!(currentDependencyFullyOnChain)) {
                         // return (true, true, true);
@@ -427,9 +429,12 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
     }
 
     /**
-     * @notice Get the ABX FS file CID the generator inlines a dependency's script from, or zero.
-     * @dev An ES module dependency is never inlined: it is reached through an import map
-     * pointing at its preferred CDN, and a gzipped module cannot be loaded from a data URI.
+     * @notice Get the ABX FS file CID the generator inlines a dependency's script from as a
+     * classic script, or zero.
+     * @dev An ES module dependency is never inlined as a classic script: a gzipped module cannot
+     * be loaded from a data URI. As a project's dependency it is reached through an import map
+     * instead: its gzip bytes are written inert in the head, and the module loader in the body
+     * maps the module's name to them.
      * @param dependencyDetails The dependency's details from the dependency registry.
      */
     function _getInlinedAbxfsFileCid(
@@ -1124,11 +1129,14 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
 
     /**
      * @dev Helper function to check if a dependency is on chain: it has an ABX FS file, which the
-     * generator inlines (ES module dependencies are loaded from their CDN, so are not on chain).
+     * generator inlines. A project's ES module dependency is inlined through an import map; as a
+     * flex dependency registry asset, an ES module is loaded from its CDN, so is not on chain.
      * @param dependencyNameAndVersion The name and version of the dependency to check.
+     * @param isProjectDependency Whether it is the project's dependency, not a flex asset.
      */
     function _getIsDependencyOnChain(
-        bytes32 dependencyNameAndVersion
+        bytes32 dependencyNameAndVersion,
+        bool isProjectDependency
     ) internal view returns (bool availableOnChain) {
         // special case for "js@na" and "svg@na" - consider fully on chain
         if (
@@ -1141,7 +1149,11 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         IDependencyRegistryV0.DependencyDetails
             memory dependencyDetails = dependencyRegistry
                 .getDependencyDetailsV2(dependencyNameAndVersion);
-        return _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0);
+        return
+            _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0) ||
+            (isProjectDependency &&
+                dependencyDetails.loadAsModule &&
+                dependencyDetails.abxfsFileCid != bytes32(0));
     }
 
     /**
