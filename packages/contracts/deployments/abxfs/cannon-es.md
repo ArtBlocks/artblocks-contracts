@@ -2,8 +2,9 @@
 
 The `cannon-es@0.20.0` build that the Ethereum mainnet dependency registry
 (`0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF`) stored on chain before it became ABX FS-only. It is
-stored on ABX FS so that the dependency stays on chain. It is not one of the AB500 libraries, so it is
-a separate file rather than part of their directory (see [`AB500-libraries.md`](./AB500-libraries.md)).
+stored on ABX FS so that the dependency stays on chain. It is beyond the AB500 set and was uploaded on its
+own; since 2026-12-03 it is also in version 2 of the "AB500 libraries" project (see
+[`AB500-libraries.md`](./AB500-libraries.md#version-2)).
 
 - **File CID:** `0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a`, the same on all eight ABX FS networks
 - **Content:** 138,369 bytes, SHA-256 `31e850f163964ecce945a2e091cfd398613d24e11b74bbdc8bae7b2db9244da6`; stored as 37,398 bytes of gzip in 2 raw chunks

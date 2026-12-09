@@ -39,6 +39,16 @@
   },
   "uploader": "0x8b7C193bdF2295912B3409A43b0384E14981DF65",
   "uploaded": "2026-12-03",
+  "project": {
+    "org": "0x2380EcC56B74eccb52F6AeAC7590024C9E7Fe8FE",
+    "tokenId": 0,
+    "name": "AB500 libraries",
+    "version": 2,
+    "root": "0xf019ddd3add3384d0ee7b4996eb1906fd7b279490dde8074ddb728d417ec3dac",
+    "path": "cannon-es-0.20.0.js",
+    "since": "2026-12-03",
+    "record": "ab500-libraries.json (version2)"
+  },
   "chains": {
     "sepolia": {
       "chainId": 11155111,
