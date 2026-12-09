@@ -88,6 +88,51 @@ function getGzipBase64DataUriScriptTag(script: string) {
   return `<script type="text/javascript+gzip" src="data:text/javascript;base64,${script}"></script>`;
 }
 
+// An ES module dependency's ABX FS file, written inert in the head for the module loader
+function getModuleDataScriptTag(name: string, gzipBase64: string) {
+  return `<script type="application/gzip" data-module="${name}">${gzipBase64}</script>`;
+}
+
+const MODULE_LOADER_MARKER = 'document.querySelectorAll("script[data-module]")';
+
+// Runs the module loader a token page carries, against a minimal DOM holding the page's inert
+// modules, and returns the import map it adds. Node's zlib stands in for the page's gunzipSync.
+function runModuleLoader(tokenHtml: string): {
+  imports: Record<string, string>;
+} {
+  const loader = tokenHtml.match(
+    /<script>(\(\(\)=>\{const m=\{\};.*?\}\)\(\))<\/script>/
+  );
+  expect(loader, "module loader script").to.not.be.null;
+  // @dev Array.from, not a spread: this project compiles to ES5, where spreading an iterator
+  // yields an empty array
+  const modules = Array.from(
+    tokenHtml.matchAll(
+      /<script type="application\/gzip" data-module="([^"]+)">([^<]*)<\/script>/g
+    )
+  ).map(([, name, text]) => ({ textContent: text, dataset: { module: name } }));
+  const appended: { type: string; textContent: string }[] = [];
+  const document = {
+    querySelectorAll: () => modules,
+    createElement: () => ({ type: "", textContent: "" }),
+    head: {
+      appendChild: (el: { type: string; textContent: string }) =>
+        appended.push(el),
+    },
+  };
+  const gunzipSync = (bytes: Uint8Array) =>
+    new Uint8Array(zlib.gunzipSync(bytes));
+  new Function("document", "gunzipSync", "atob", "btoa", loader![1])(
+    document,
+    gunzipSync,
+    atob,
+    btoa
+  );
+  expect(appended.length).to.eq(1);
+  expect(appended[0].type).to.eq("importmap");
+  return JSON.parse(appended[0].textContent);
+}
+
 function containsSpecificBetween(text, start, target, end) {
   const regex = new RegExp(`${start}.*?${target}.*?${end}`);
   return regex.test(text);
@@ -1373,7 +1418,7 @@ describe(`GenArt721GeneratorV0`, async function () {
           expect(tokenHtml).to.include(importMapTag("three", moduleCDN));
         });
 
-        it("omits an on-chain module dependency's script, deferring to its CDN", async function () {
+        it("inlines an on-chain module dependency through an import map built in the browser", async function () {
           const config = await loadFixture(_beforeEach);
           await addDependency(config, moduleNameAndVersionBytes, moduleCDN);
           await config.dependencyRegistry
@@ -1385,6 +1430,13 @@ describe(`GenArt721GeneratorV0`, async function () {
           await config.dependencyRegistry
             .connect(config.accounts.deployer)
             .updateDependencyLoadAsModule(moduleNameAndVersionBytes, true);
+          await config.dependencyRegistry
+            .connect(config.accounts.deployer)
+            .updateDependencyProjectScriptTagType(
+              moduleNameAndVersionBytes,
+              PROJECT_SCRIPT_TAG_TYPE.Module,
+              ""
+            );
 
           const { tokenHtml } = await setupProjectAndGetHtml(
             config,
@@ -1392,12 +1444,45 @@ describe(`GenArt721GeneratorV0`, async function () {
             moduleNameAndVersionBytes
           );
 
-          // @dev on-chain ES modules require inflating to a blob URL before the import map
-          // is built, which is not supported yet; the CDN is authoritative for modules
+          const dataTag = getModuleDataScriptTag("three", compressedDepScript);
+          const gunzipTag =
+            getScriptBase64DataUriScriptTag(GUNZIP_SCRIPT_BASE64);
+          const projectTag = `<script type="module">${projectScript}</script>`;
+          // the module's gzip is in the head, inert, and nothing points at its CDN
+          expect(tokenHtml).to.include(dataTag);
+          expect(tokenHtml.indexOf(dataTag)).to.be.lessThan(
+            tokenHtml.indexOf("</head>")
+          );
+          expect(tokenHtml).to.not.include('<script type="importmap">');
+          expect(tokenHtml).to.not.include(moduleCDN);
+          // it is not inlined as a classic script, which would fail on its exports
           expect(tokenHtml).to.not.include(
             getGzipBase64DataUriScriptTag(compressedDepScript)
           );
+          // the loader runs after the gunzip script it uses, and before the project script,
+          // which is unchanged
+          const loaderAt = tokenHtml.indexOf(MODULE_LOADER_MARKER);
+          expect(loaderAt).to.be.greaterThan(tokenHtml.indexOf(gunzipTag));
+          expect(loaderAt).to.be.lessThan(tokenHtml.indexOf(projectTag));
+          expect(tokenHtml.split(MODULE_LOADER_MARKER).length).to.eq(2);
+        });
+
+        it("keeps the CDN import map for a module dependency without an ABX FS file", async function () {
+          const config = await loadFixture(_beforeEach);
+          await addDependency(config, moduleNameAndVersionBytes, moduleCDN);
+          await config.dependencyRegistry
+            .connect(config.accounts.deployer)
+            .updateDependencyLoadAsModule(moduleNameAndVersionBytes, true);
+
+          const { tokenHtml } = await setupProjectAndGetHtml(
+            config,
+            projectScript,
+            moduleNameAndVersionBytes
+          );
+
           expect(tokenHtml).to.include(importMapTag("three", moduleCDN));
+          expect(tokenHtml).to.not.include("data-module");
+          expect(tokenHtml).to.not.include(MODULE_LOADER_MARKER);
         });
 
         it("emits no import map for a non-module dependency", async function () {
@@ -1874,7 +1959,7 @@ describe(`GenArt721GeneratorV0`, async function () {
         expect(tokenHtml).to.not.include(abxfsLibraryGzipBase64);
       });
 
-      it("does not read an ES module dependency from ABX FS", async function () {
+      it("reads an ES module dependency from ABX FS, for the module loader to map", async function () {
         const config = await _beforeEachAbxfs();
         await setAbxfsFileCid(config, abxfsFileCid);
         await config.dependencyRegistry
@@ -1887,11 +1972,23 @@ describe(`GenArt721GeneratorV0`, async function () {
           abxfsNameAndVersionBytes
         );
 
-        // a module is reached through the import map; a gzip data URI cannot carry one
+        // the file read across uneven chunks, base64 encoded, inert; no CDN import map
         expect(tokenHtml).to.include(
-          `<script type="importmap">{"imports":{"abxlib":"${abxfsCDN}"}}</script>`
+          getModuleDataScriptTag("abxlib", abxfsLibraryGzipBase64)
         );
-        expect(tokenHtml).to.not.include(abxfsLibraryGzipBase64);
+        expect(tokenHtml).to.not.include(abxfsCDN);
+        expect(tokenHtml).to.not.include(
+          getGzipBase64DataUriScriptTag(abxfsLibraryGzipBase64)
+        );
+
+        // running the loader maps the module's name to exactly the library's bytes
+        const { imports } = runModuleLoader(tokenHtml);
+        expect(Object.keys(imports)).to.deep.eq(["abxlib"]);
+        const prefix = "data:text/javascript;base64,";
+        expect(imports.abxlib.startsWith(prefix)).to.be.true;
+        expect(
+          Buffer.from(imports.abxlib.slice(prefix.length), "base64").toString()
+        ).to.eq(abxfsLibrary);
       });
 
       // @dev the registry refuses a CID that is not a gzip file when it is set, and ABX FS
@@ -2017,7 +2114,7 @@ describe(`GenArt721GeneratorV0`, async function () {
         ).to.eq(abxfsLibraryGzipBase64);
       });
 
-      it("returns empty for an ES module dependency, which is not inlined", async function () {
+      it("returns an ES module dependency's ABX FS file, which the generator inlines", async function () {
         const config = await _beforeEachAbxfs();
         await setAbxfsFileCid(config, abxfsFileCid);
         await config.dependencyRegistry
@@ -2028,7 +2125,7 @@ describe(`GenArt721GeneratorV0`, async function () {
           await config.genArt721Generator.getDependencyScript(
             abxfsNameAndVersion
           )
-        ).to.eq("");
+        ).to.eq(abxfsLibraryGzipBase64);
       });
     });
 
@@ -2071,14 +2168,16 @@ describe(`GenArt721GeneratorV0`, async function () {
         expect(await getDependencyFullyOnChain(config)).to.be.true;
       });
 
-      it("does not report an ES module dependency with an ABX FS file as on chain", async function () {
+      it("reports a project's ES module dependency as on chain once it has an ABX FS file", async function () {
         const config = await _beforeEachAbxfs();
-        await setAbxfsFileCid(config, abxfsFileCid);
         await config.dependencyRegistry
           .connect(config.accounts.deployer)
           .updateDependencyLoadAsModule(abxfsNameAndVersionBytes, true);
-
         expect(await getDependencyFullyOnChain(config)).to.be.false;
+
+        await setAbxfsFileCid(config, abxfsFileCid);
+
+        expect(await getDependencyFullyOnChain(config)).to.be.true;
       });
     });
 
@@ -2662,6 +2761,65 @@ describe(`GenArt721GeneratorV0`, async function () {
       expect(onChainStatus.injectsDecentralizedStorageNetworkAssets).to.be
         .false;
       expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.false; // flex dependency registry asset is on chain, so false
+    });
+
+    it("reports a flex dependency registry asset that is an ES module as off chain, even with an ABX FS file", async function () {
+      const config = await loadFixture(_beforeEach);
+
+      const { genArt721Core: genArt721CoreV3 } =
+        await deployCoreWithMinterFilter(
+          config,
+          "GenArt721CoreV3_Engine_Flex",
+          "MinterFilterV1"
+        );
+
+      const projectId = await genArt721CoreV3.nextProjectId();
+      await genArt721CoreV3
+        .connect(config.accounts.deployer)
+        .addProject("name", config.accounts.artist.address);
+      await genArt721CoreV3
+        .connect(config.accounts.artist)
+        .updateProjectScriptType(projectId, p5NameAndVersionBytes);
+      await config.coreRegistry
+        ?.connect(config.accounts.deployer)
+        .registerContract(
+          genArt721CoreV3.address,
+          ethers.utils.formatBytes32String("DUMMY_VERSION"),
+          ethers.utils.formatBytes32String("DUMMY_TYPE")
+        );
+      const moduleAssetNameAndVersion = "dummymodule@1.0.0";
+      const moduleAssetNameAndVersionBytes = ethers.utils.formatBytes32String(
+        moduleAssetNameAndVersion
+      );
+      await config.dependencyRegistry.addDependency(
+        moduleAssetNameAndVersionBytes,
+        mitLicenseTypeBytes,
+        preferredCDN,
+        p5PreferredRepository,
+        p5DependencyWebsite
+      );
+      await config.dependencyRegistry.updateDependencyAbxfsFileCid(
+        moduleAssetNameAndVersionBytes,
+        p5AbxfsFileCid
+      );
+      await config.dependencyRegistry.updateDependencyLoadAsModule(
+        moduleAssetNameAndVersionBytes,
+        true
+      );
+      // 3 - ART_BLOCKS_DEPENDENCY_REGISTRY
+      await genArt721CoreV3.addProjectExternalAssetDependency(
+        projectId,
+        moduleAssetNameAndVersion,
+        3
+      );
+
+      // only a project's own dependency is inlined as a module; a flex asset keeps its CDN
+      const onChainStatus = await config.genArt721Generator.getOnChainStatus(
+        genArt721CoreV3.address,
+        projectId
+      );
+      expect(onChainStatus.dependencyFullyOnChain).to.be.true;
+      expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.true;
     });
   });
 });

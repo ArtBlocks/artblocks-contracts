@@ -199,17 +199,16 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
      * @param dependencyNameAndVersion The name and version of the dependency
      * to retrieve the script for.
      * @return The dependency's ABX FS file (its gzip bytes), base64 encoded, or empty if the
-     * generator does not inline the dependency (no ABX FS file, or an ES module dependency).
+     * dependency has no ABX FS file. An ES module dependency's file is what the generator inlines
+     * for a project whose dependency it is.
      * @dev Reverts if the dependency's ABX FS file is not a gzip file on this chain's ABX FS.
      */
     function getDependencyScript(
         string memory dependencyNameAndVersion
     ) external view returns (string memory) {
-        bytes32 abxfsFileCid = _getInlinedAbxfsFileCid(
-            dependencyRegistry.getDependencyDetailsV2(
-                dependencyNameAndVersion.stringToBytes32()
-            )
-        );
+        bytes32 abxfsFileCid = dependencyRegistry
+            .getDependencyDetailsV2(dependencyNameAndVersion.stringToBytes32())
+            .abxfsFileCid;
         if (abxfsFileCid == bytes32(0)) {
             return "";
         }
@@ -304,7 +303,8 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             .getDependencyNameAndVersionForProject(coreContract, projectId)
             .stringToBytes32();
         dependencyFullyOnChain = _getIsDependencyOnChain(
-            dependencyNameAndVersion
+            dependencyNameAndVersion,
+            true
         );
 
         // iterate over project's flex dependencies to check if they are fully on-chain
@@ -345,7 +345,8 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
                             .cid
                             .stringToBytes32();
                     bool currentDependencyFullyOnChain = _getIsDependencyOnChain(
-                            currentDependencyNameAndVersion
+                            currentDependencyNameAndVersion,
+                            false
                         );
                     if (!(currentDependencyFullyOnChain)) {
                         // return (true, true, true);
@@ -428,9 +429,12 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
     }
 
     /**
-     * @notice Get the ABX FS file CID the generator inlines a dependency's script from, or zero.
-     * @dev An ES module dependency is never inlined: it is reached through an import map
-     * pointing at its preferred CDN, and a gzipped module cannot be loaded from a data URI.
+     * @notice Get the ABX FS file CID the generator inlines a dependency's script from as a
+     * classic script, or zero.
+     * @dev An ES module dependency is never inlined as a classic script: a gzipped module cannot
+     * be loaded from a data URI. As a project's dependency it is reached through an import map
+     * instead: its gzip bytes are written inert in the head, and the module loader in the body
+     * maps the module's name to them.
      * @param dependencyDetails The dependency's details from the dependency registry.
      */
     function _getInlinedAbxfsFileCid(
@@ -983,6 +987,22 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             dependencyDetails: dependencyDetails,
             htmlTag: headTags[2]
         });
+        // @dev An ES module dependency with an ABX FS file is mapped to it at runtime by the module
+        // loader in the body, in place of the import map: its gzip bytes go in this tag, inert.
+        bool inlinesModule = dependencyDetails.loadAsModule &&
+            dependencyDetails.abxfsFileCid != bytes32(0);
+        if (inlinesModule) {
+            headTags[2].tagType = HTMLTagType.useTagOpenAndClose;
+            headTags[2].tagOpen = abi.encodePacked(
+                '<script type="application/gzip" data-module="',
+                _getDependencyName(dependencyNameAndVersion),
+                '">'
+            );
+            headTags[2].tagContent = bytes(
+                _getAbxfsFileBase64(dependencyDetails.abxfsFileCid)
+            );
+            headTags[2].tagClose = bytes("</script>");
+        }
 
         for (
             uint256 i = 0;
@@ -1002,7 +1022,7 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         }
 
         // Create body tags
-        HTMLTag[] memory bodyTags = new HTMLTag[](4);
+        HTMLTag[] memory bodyTags = new HTMLTag[](5);
 
         // Dependency script tag
         // @dev A module dependency is reached through the import map emitted in the head, so
@@ -1024,6 +1044,17 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
                 gunzipScriptBytecodeAddress
             )
         );
+
+        // @dev The module loader inflates the inert module, maps its name to it with an import map,
+        // and must run after the gunzip script and before the project script.
+        if (inlinesModule) {
+            bodyTags[2].tagType = HTMLTagType.useTagOpenAndClose;
+            bodyTags[2].tagOpen = bytes("<script>");
+            bodyTags[2].tagContent = bytes(
+                '(()=>{const m={};for(const e of document.querySelectorAll("script[data-module]")){const b=gunzipSync(Uint8Array.from(atob(e.textContent),c=>c.charCodeAt(0)));let s="";for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode.apply(null,b.subarray(i,i+32768));m[e.dataset.module]="data:text/javascript;base64,"+btoa(s)}const t=document.createElement("script");t.type="importmap";t.textContent=JSON.stringify({imports:m});document.head.appendChild(t)})()'
+            );
+            bodyTags[2].tagClose = bytes("</script>");
+        }
 
         HTMLTag memory canvasTag = _createCanvasTagIfNeeded(
             dependencyNameAndVersion,
@@ -1049,11 +1080,11 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             dependencyDetails.canvasTagType ==
             IDependencyRegistryV0.CanvasTagType.CanvasAfterProjectScript
         ) {
-            bodyTags[2] = projectScriptTag;
-            bodyTags[3] = canvasTag;
-        } else {
-            bodyTags[2] = canvasTag;
             bodyTags[3] = projectScriptTag;
+            bodyTags[4] = canvasTag;
+        } else {
+            bodyTags[3] = canvasTag;
+            bodyTags[4] = projectScriptTag;
         }
 
         HTMLRequest memory htmlRequest;
@@ -1098,11 +1129,14 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
 
     /**
      * @dev Helper function to check if a dependency is on chain: it has an ABX FS file, which the
-     * generator inlines (ES module dependencies are loaded from their CDN, so are not on chain).
+     * generator inlines. A project's ES module dependency is inlined through an import map; as a
+     * flex dependency registry asset, an ES module is loaded from its CDN, so is not on chain.
      * @param dependencyNameAndVersion The name and version of the dependency to check.
+     * @param isProjectDependency Whether it is the project's dependency, not a flex asset.
      */
     function _getIsDependencyOnChain(
-        bytes32 dependencyNameAndVersion
+        bytes32 dependencyNameAndVersion,
+        bool isProjectDependency
     ) internal view returns (bool availableOnChain) {
         // special case for "js@na" and "svg@na" - consider fully on chain
         if (
@@ -1115,7 +1149,11 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         IDependencyRegistryV0.DependencyDetails
             memory dependencyDetails = dependencyRegistry
                 .getDependencyDetailsV2(dependencyNameAndVersion);
-        return _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0);
+        return
+            _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0) ||
+            (isProjectDependency &&
+                dependencyDetails.loadAsModule &&
+                dependencyDetails.abxfsFileCid != bytes32(0));
     }
 
     /**
@@ -1223,7 +1261,11 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         IDependencyRegistryV0.DependencyDetails memory dependencyDetails,
         HTMLTag memory htmlTag
     ) internal pure {
-        if (!dependencyDetails.loadAsModule) {
+        // @dev a module with an ABX FS file is mapped at runtime by the module loader
+        if (
+            !dependencyDetails.loadAsModule ||
+            dependencyDetails.abxfsFileCid != bytes32(0)
+        ) {
             return;
         }
 
