@@ -99,6 +99,19 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     bytes constant DATA_URI_SCRIPT_TAG_OPEN =
         '<script src="data:text/javascript;base64,';
     bytes constant DATA_URI_SCRIPT_TAG_CLOSE = '"></script>';
+    // @dev An ES module dependency's ABX FS file, its gzip bytes base64 encoded, kept inert: the
+    // browser does not run a script element of this type. MODULE_LOADER_SCRIPT reads it.
+    bytes constant MODULE_DATA_SCRIPT_TAG_OPEN =
+        '<script type="application/gzip" data-module="';
+    bytes constant MODULE_DATA_SCRIPT_TAG_OPEN_END = '">';
+    // @dev Runs after the gunzip script, which defines `gunzipSync`, and before the project script.
+    // It inflates each inert module and maps the module's name to it, as a data URI, with an import
+    // map, so the project's `import ... from "<name>"` resolves to the bytes read from ABX FS. The
+    // map is added before the parser reaches any module script, which is what import maps require.
+    // A data URI keeps the page within the script sources it already uses (the gunzip script and
+    // inlined dependencies are data URIs too).
+    bytes constant MODULE_LOADER_SCRIPT =
+        '<script>(()=>{const m={};for(const e of document.querySelectorAll("script[data-module]")){const b=gunzipSync(Uint8Array.from(atob(e.textContent),c=>c.charCodeAt(0)));let s="";for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode.apply(null,b.subarray(i,i+32768));m[e.dataset.module]="data:text/javascript;base64,"+btoa(s)}const t=document.createElement("script");t.type="importmap";t.textContent=JSON.stringify({imports:m});document.head.appendChild(t)})()</script>';
     bytes32 constant HTML_BASE64_DATA_URI_PREFIX = "data:text/html;base64,";
     uint256 constant HTML_BASE64_DATA_URI_PREFIX_LENGTH = 22;
 
@@ -259,17 +272,16 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
      * @param dependencyNameAndVersion The name and version of the dependency
      * to retrieve the script for.
      * @return The dependency's ABX FS file (its gzip bytes), base64 encoded, or empty if the
-     * generator does not inline the dependency (no ABX FS file, or an ES module dependency).
+     * dependency has no ABX FS file. An ES module dependency's file is what the generator inlines
+     * for a project whose dependency it is.
      * @dev Reverts if the dependency's ABX FS file is not a gzip file on this chain's ABX FS.
      */
     function getDependencyScript(
         string memory dependencyNameAndVersion
     ) external view returns (string memory) {
-        bytes32 abxfsFileCid = _getInlinedAbxfsFileCid(
-            dependencyRegistry.getDependencyDetailsV2(
-                dependencyNameAndVersion.stringToBytes32()
-            )
-        );
+        bytes32 abxfsFileCid = dependencyRegistry
+            .getDependencyDetailsV2(dependencyNameAndVersion.stringToBytes32())
+            .abxfsFileCid;
         if (abxfsFileCid == bytes32(0)) {
             return "";
         }
@@ -372,7 +384,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
             .getDependencyNameAndVersionForProject(coreContract, projectId)
             .stringToBytes32();
         dependencyFullyOnChain = _getIsDependencyOnChain(
-            dependencyNameAndVersion
+            dependencyNameAndVersion,
+            true
         );
 
         // iterate over project's flex dependencies to check if they are fully on-chain
@@ -413,7 +426,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                             .cid
                             .stringToBytes32();
                     bool currentDependencyFullyOnChain = _getIsDependencyOnChain(
-                            currentDependencyNameAndVersion
+                            currentDependencyNameAndVersion,
+                            false
                         );
                     if (!(currentDependencyFullyOnChain)) {
                         // return (true, true, true);
@@ -488,9 +502,11 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @notice Get the ABX FS file CID the generator inlines a dependency's script from, or zero.
-     * @dev An ES module dependency is never inlined: it is reached through an import map
-     * pointing at its preferred CDN, and a gzipped module cannot be loaded from a data URI.
+     * @notice Get the ABX FS file CID the generator inlines a dependency's script from as a
+     * classic script, or zero.
+     * @dev An ES module dependency is never inlined as a classic script: a gzipped module cannot
+     * be loaded from a data URI. As a project's dependency it is reached through an import map
+     * instead (see `_getInlinedModuleAbxfsFileCid`).
      * @param dependencyDetails The dependency's details from the dependency registry.
      */
     function _getInlinedAbxfsFileCid(
@@ -500,6 +516,25 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
             dependencyDetails.loadAsModule
                 ? bytes32(0)
                 : dependencyDetails.abxfsFileCid;
+    }
+
+    /**
+     * @notice Get the ABX FS file CID the generator inlines a project's ES module dependency
+     * from, or zero.
+     * @dev Non-zero only for a module dependency with an ABX FS file. Its gzip bytes are written
+     * inert in the head, and MODULE_LOADER_SCRIPT inflates them and maps the module's name to them
+     * with an import map. A module dependency without an ABX FS file keeps the import map pointing
+     * at its preferred CDN. Applies to a project's dependency only; a flex dependency registry
+     * asset is unchanged.
+     * @param dependencyDetails The dependency's details from the dependency registry.
+     */
+    function _getInlinedModuleAbxfsFileCid(
+        IDependencyRegistryV0.DependencyDetails memory dependencyDetails
+    ) internal pure returns (bytes32) {
+        return
+            dependencyDetails.loadAsModule
+                ? dependencyDetails.abxfsFileCid
+                : bytes32(0);
     }
 
     /**
@@ -1171,6 +1206,11 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         _pushLiteral(document, DATA_URI_SCRIPT_TAG_OPEN);
         _pushPart(document, PART_GUNZIP_SCRIPT, bytes32(0), "");
         _pushLiteral(document, DATA_URI_SCRIPT_TAG_CLOSE);
+        // @dev An ES module dependency inlined from ABX FS is mapped by the loader, which needs the
+        // gunzip script above and must run before the project script below.
+        if (_getInlinedModuleAbxfsFileCid(dependencyDetails) != bytes32(0)) {
+            _pushLiteral(document, MODULE_LOADER_SCRIPT);
+        }
 
         bytes memory canvasTag = _getCanvasTag(
             dependencyNameAndVersion,
@@ -1228,11 +1268,12 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
             coreContract: coreContract,
             tokenId: tokenId
         });
-        // @dev at most 3 parts per external asset dependency (an inlined dependency's tag), and 13
-        // others: this head, the tag closing it, the dependency's tag (3), the gunzip script's tag
-        // (3), the canvas tag, the project script's tag (3), and the tag closing the body
+        // @dev at most 3 parts per external asset dependency (an inlined dependency's tag), and 14
+        // others: this head, the tag closing it, the dependency's tag (3: in the body, or in the head
+        // as an inlined ES module's data), the gunzip script's tag (3), the module loader, the canvas
+        // tag, the project script's tag (3), and the tag closing the body
         document.parts = new DocumentPart[](
-            13 + 3 * dependencyRegistryAssetNameAndVersions.length
+            14 + 3 * dependencyRegistryAssetNameAndVersions.length
         );
 
         // @dev A raw HTML dependency stores a complete HTML document as its project script
@@ -1260,6 +1301,23 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                 _getImportMapTag(dependencyNameAndVersion, dependencyDetails)
             )
         );
+        // @dev An ES module dependency with an ABX FS file is mapped to it by MODULE_LOADER_SCRIPT
+        // in place of the import map above: its gzip bytes go here, inert.
+        bytes32 moduleAbxfsFileCid = _getInlinedModuleAbxfsFileCid(
+            dependencyDetails
+        );
+        if (moduleAbxfsFileCid != bytes32(0)) {
+            _pushLiteral(
+                document,
+                abi.encodePacked(
+                    MODULE_DATA_SCRIPT_TAG_OPEN,
+                    _getDependencyName(dependencyNameAndVersion),
+                    MODULE_DATA_SCRIPT_TAG_OPEN_END
+                )
+            );
+            _pushPart(document, PART_ABXFS_FILE, moduleAbxfsFileCid, "");
+            _pushLiteral(document, SCRIPT_TAG_CLOSE);
+        }
     }
 
     /**
@@ -1323,11 +1381,14 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
 
     /**
      * @dev Helper function to check if a dependency is on chain: it has an ABX FS file, which the
-     * generator inlines (ES module dependencies are loaded from their CDN, so are not on chain).
+     * generator inlines. A project's ES module dependency is inlined through an import map; as a
+     * flex dependency registry asset, an ES module is loaded from its CDN, so is not on chain.
      * @param dependencyNameAndVersion The name and version of the dependency to check.
+     * @param isProjectDependency Whether it is the project's dependency, not a flex asset.
      */
     function _getIsDependencyOnChain(
-        bytes32 dependencyNameAndVersion
+        bytes32 dependencyNameAndVersion,
+        bool isProjectDependency
     ) internal view returns (bool availableOnChain) {
         // special case for "js@na" and "svg@na" - consider fully on chain
         if (
@@ -1340,7 +1401,10 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         IDependencyRegistryV0.DependencyDetails
             memory dependencyDetails = dependencyRegistry
                 .getDependencyDetailsV2(dependencyNameAndVersion);
-        return _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0);
+        return
+            _getInlinedAbxfsFileCid(dependencyDetails) != bytes32(0) ||
+            (isProjectDependency &&
+                _getInlinedModuleAbxfsFileCid(dependencyDetails) != bytes32(0));
     }
 
     /**
@@ -1438,7 +1502,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     /**
      * @dev Helper function to get an import map tag, which maps a module dependency's
      * bare specifier (its name) to the URL the module is served from. Empty for
-     * dependencies that are not loaded as modules.
+     * dependencies that are not loaded as modules, and for a module with an ABX FS file, which
+     * MODULE_LOADER_SCRIPT maps at runtime.
      * @param dependencyNameAndVersion Dependency identifier of the form "name@version".
      * @param dependencyDetails Details of the dependency.
      * @return The import map tag, or empty.
@@ -1447,7 +1512,11 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         bytes32 dependencyNameAndVersion,
         IDependencyRegistryV0.DependencyDetails memory dependencyDetails
     ) internal pure returns (bytes memory) {
-        if (!dependencyDetails.loadAsModule) {
+        // @dev a module with an ABX FS file is mapped at runtime by MODULE_LOADER_SCRIPT
+        if (
+            !dependencyDetails.loadAsModule ||
+            dependencyDetails.abxfsFileCid != bytes32(0)
+        ) {
             return "";
         }
 
