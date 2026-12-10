@@ -114,6 +114,9 @@ projects on chain while the deployed generator still loaded three.js from its CD
 | Sepolia: dev generator `0x705E55FC…17Be`, staging generator `0xdC862938…FF27` | Safe `0xbaD99DdB…B6a8` | superAdmin `0x3c6412FE…48c4`  |
 | Mainnet: generator `0x953D2887…c718`, ProxyAdmin `0x57050239…1232`            | Safe `0x52119BB7…D2EA` | Safe `0xCF00eC2B…A283`        |
 
+On mainnet, step 3 was one superAdmin Safe batch that also added `tone@15.0.4` to the registry, for
+[Transformations du Champ](#transformations-du-champ).
+
 **Rollback:** setting the file back to zero (`updateDependencyAbxfsFileCid(three@0.167.0, 0)`) returns the four
 projects to the CDN import map at once, without an upgrade. The previous implementation
 (`0x8f0f5581…e44a` on mainnet) remains deployed.
@@ -144,38 +147,57 @@ projects to the CDN import map at once, without an upgrade. The previous impleme
     runs of the CDN page against itself, so the piece itself is not frame-deterministic.
   - Transformations du Champ: **blank after the change** (see below).
 
-## Before step 3: Transformations du Champ
+## Transformations du Champ
 
-Transformations du Champ's project script inserts two inline module scripts: one imports Tone.js from cdnjs, whose
-UMD build defines a global `Tone`; the other is the main code, which imports `three` and uses `Tone`. Inserted
-module scripts run in the order their imports finish loading, not the order they were inserted. With both
-libraries on a CDN, Tone.js (the smaller file) has usually finished first. With `three` inlined, the main code's
-import resolves at once, so it runs before Tone.js arrives and throws `Tone is not defined` (the same in all three
-browsers, every time).
+Transformations du Champ's project script inserts two inline module scripts. One imports Tone.js from cdnjs, whose
+UMD build defines a global `Tone`. The other is the main code, which imports `three` and uses `Tone`. Inserted
+module scripts run in the order their imports finish loading, not the order they were inserted. With both libraries
+on a CDN, Tone.js (the smaller file) usually finishes first, though the page was already blank in 4 of 36 test
+loads. With `three` inlined, the main code's import resolves at once, so it runs before Tone.js arrives and throws
+`Tone is not defined`, in all three browsers, every time. The off-chain generator still maps `three` to its CDN, so
+only the on-chain page is affected.
 
-Setting `three@0.167.0`'s file switches all four projects at once, so step 3 waits until the project's script is
-updated. The project is not locked (28 of 128 minted), so the artist can still update it. The fix is one line at
-the start of the main code, which imports Tone.js from the same URL:
+Step 3 did not wait for the project. The fix goes through the registry instead of the project's own loader:
 
-```js
-import 'https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js';
-```
+1. **Registry:** `tone@15.0.4` is registered (added with step 3 on mainnet): MIT, preferred CDN
+   `https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js`, no ABX FS file.
+2. **Artist:** adds it to project 0 as a flex dependency registry asset,
+   `addProjectExternalAssetDependency(0, "tone@15.0.4", 3)`. Type 3 is `ART_BLOCKS_DEPENDENCY_REGISTRY`, which the
+   project's core (`GenArt721CoreV3_Engine_Flex` v3.2.5) supports. Both generators then load Tone.js with a classic
+   `<script src>` in the head. It runs before any module, so `Tone` is defined whichever library arrives first.
+3. **Artist:** removes the project's own Tone.js loader (seven lines, 360 bytes) from the first script part with
+   `updateProjectScript(0, 0, …)`, so Tone.js loads once.
 
-A module's static imports are evaluated before its own code, so the main code always runs after Tone.js has
-defined `Tone`, whichever file arrives first. The browser fetches and evaluates a module URL once per page, so
-Tone.js still loads once. (An inline script fires no `load` event, so the main code cannot wait on the Tone.js
-script's `load` event.)
+Between steps 2 and 3 Tone.js loads twice, which is harmless. In the other order, the page would have no Tone.js
+until the asset is added.
 
-The fix was tested on a mainnet fork (block 26593819):
+Tested on a mainnet fork (block 26595171) with the upgraded generator and the file set:
 
-- The artist's `updateProjectScript(0, 0, …)` succeeds, using 5.26M gas. Only the script's first part changes; it
-  grows from 23,552 to 23,625 bytes.
-- Tokens #0, #1, #14 and #27 were rendered with three.js from cdnjs and from ABX FS, in Chromium, Firefox and
-  WebKit, at the top level and in a sandboxed iframe. The patched page rendered in 51 of 51 loads, including with
-  Tone.js's response delayed 2 seconds.
-- In Chromium, where the piece draws the same frame on every load, the patched page is pixel-identical to
-  today's page whenever today's page rendered.
-- The race already affects today's page: it was blank in 4 of 36 loads with no delay added, and in 3 of 3 with
-  Tone.js delayed.
+- Adding the asset costs 104,138 gas. The script update costs 5.17M gas and shrinks the part from 23,552 to 23,192
+  bytes.
+- Tokens #0, #1, #14 and #27 rendered in 27 of 27 loads with three.js from ABX FS, and in 27 of 27 with three.js
+  from cdnjs, in Chromium, Firefox and WebKit, at the top level and in a sandboxed iframe, including with Tone.js's
+  response delayed 2 seconds. Between steps 2 and 3, they rendered in 24 of 24.
+- The on-chain page costs about 10.8M gas (`getTokenHtml`). `getOnChainStatus` reports the dependency as fully on
+  chain and Tone.js as an off-chain flex dependency registry asset.
 
-Steps 1 and 2 can ship before then: until step 3, every document is byte-identical to today's.
+## Rollout record
+
+Implementation `0x23E98f269F0D638C9b2Cb3062a08A537FC433052`, at the same address on both chains (CREATE2, all-zero
+salt, initcode hash `0xc4a3ad3a50996d4c819db65d4410b275ffb71dd41111f6d4d8c94f2cd2a24179`), verified on Etherscan
+and Sourcify.
+
+| Step                                          | Network | Transaction                                                                                                             |
+| --------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| implementation deployed                       | sepolia | [`0x63112811…b1dc`](https://sepolia.etherscan.io/tx/0x63112811c8e059310eb8757c700e00d7c411f96b9864dd400b2b2df1a6e7b1dc) |
+| proxies upgraded (dev + staging)              | sepolia | [`0x6fd0a322…1a98`](https://sepolia.etherscan.io/tx/0x6fd0a322274155883f611ab31b86ece0b40611b997a4ae80caeceb4ea6771a98) |
+| `three@0.167.0` file set (dev registry)       | sepolia | [`0x49d137b7…49ee`](https://sepolia.etherscan.io/tx/0x49d137b7a7ab6a5739780d5949b47462e13b10ff26a77e2c4f45f0677a8949ee) |
+| implementation deployed                       | mainnet | [`0xc803aadf…c119`](https://etherscan.io/tx/0xc803aadf07104b93d7ba6905d49583358c059893ee2d568aaa0816a86dc4c119)         |
+| proxy upgraded                                | mainnet | [`0x83497717…7ad4`](https://etherscan.io/tx/0x83497717f7208677da0206fc3c881a1c06d40e3266b1bb62800e959fcb5a7ad4)         |
+| `tone@15.0.4` added, `three@0.167.0` file set | mainnet | [`0xa3dfb90c…9774`](https://etherscan.io/tx/0xa3dfb90cbab79b3263f041215ecc1a75dfd9f140dfdd2dca52f6a40bff209774)         |
+
+After each mainnet step, 40 tokens were rendered with `getTokenHtml` and compared with a fork rehearsal of the same
+batches. All 40 were byte-identical, and setting the file changed only the nine documents tested from the four
+`three@0.167.0` projects. Gas Wars and both Materialistic editions load three.js r167 from the page itself, with
+every network request blocked, in Chromium, Firefox and WebKit. The `.openzeppelin` manifests for both networks
+record the new implementation.
