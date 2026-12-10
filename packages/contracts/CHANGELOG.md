@@ -1,5 +1,17 @@
 # @artblocks/contracts
 
+## 1.8.0
+
+### Minor Changes
+
+- 66997f0: `GenArt721GeneratorV0` inlines a project's ES module dependency from ABX FS. When a dependency has `loadAsModule` set and an ABX FS file, the generator writes the file's gzip bytes inert in the head (`<script type="application/gzip" data-module="<name>">`) in place of the import map that pointed at the dependency's CDN, and adds a small loader after the gunzip script. The loader inflates the module with the page's `gunzipSync`, maps the module's name to it as a `data:text/javascript;base64,` URI in an import map, and does so before the parser reaches the project's module script, which is unchanged. A module dependency without an ABX FS file keeps its CDN import map, and every other token's document is byte-identical.
+
+  `getDependencyScript` returns any dependency's ABX FS file, including a module's. `getOnChainStatus` reports a project's ES module dependency as fully on chain once it has an ABX FS file; an ES module used as a flex dependency registry asset is still loaded from its CDN and reported as off chain. No ABI or storage layout change.
+
+### Patch Changes
+
+- 3548f5f: `GenArt721GeneratorV0.getOnChainStatus` reports `custom@na` and `js-legacy@na` projects as fully on chain, as it already does for `js@na` and `svg@na`. These script types load no library, but the function treated them as unregistered libraries and reported them off chain. Token documents are unchanged. No ABI or storage layout change.
+
 ## 1.7.0
 
 ### Minor Changes
