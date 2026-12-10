@@ -75,6 +75,10 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         0x6a73406e61000000000000000000000000000000000000000000000000000000; // "js@na"
     bytes32 constant SVG_AT_NA_BYTES32 =
         0x737667406e610000000000000000000000000000000000000000000000000000; // "svg@na"
+    bytes32 constant CUSTOM_AT_NA_BYTES32 =
+        0x637573746f6d406e610000000000000000000000000000000000000000000000; // "custom@na"
+    bytes32 constant JS_LEGACY_AT_NA_BYTES32 =
+        0x6a732d6c6567616379406e610000000000000000000000000000000000000000; // "js-legacy@na"
     // @dev The ABX FS FileDataReader, through which dependency scripts are read from ABX FS (the
     // same address on every chain ABX FS supports; see AbxfsCanonical).
     IAbxfsFileDataReader public constant ABXFS_FILE_DATA_READER =
@@ -1390,10 +1394,13 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         bytes32 dependencyNameAndVersion,
         bool isProjectDependency
     ) internal view returns (bool availableOnChain) {
-        // special case for "js@na" and "svg@na" - consider fully on chain
+        // special case for the script types that load no library ("js@na", "svg@na", "custom@na"
+        // and "js-legacy@na") - consider fully on chain
         if (
             dependencyNameAndVersion == JS_AT_NA_BYTES32 ||
-            dependencyNameAndVersion == SVG_AT_NA_BYTES32
+            dependencyNameAndVersion == SVG_AT_NA_BYTES32 ||
+            dependencyNameAndVersion == CUSTOM_AT_NA_BYTES32 ||
+            dependencyNameAndVersion == JS_LEGACY_AT_NA_BYTES32
         ) {
             return true;
         }

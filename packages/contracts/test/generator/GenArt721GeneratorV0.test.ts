@@ -2484,6 +2484,64 @@ describe(`GenArt721GeneratorV0`, async function () {
       expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.false;
     });
 
+    it("returns true for the script types that load no library", async function () {
+      const config = await loadFixture(_beforeEach);
+
+      const { genArt721Core: genArt721CoreV3 } =
+        await deployCoreWithMinterFilter(
+          config,
+          "GenArt721CoreV3",
+          "MinterFilterV1"
+        );
+      await config.coreRegistry
+        ?.connect(config.accounts.deployer)
+        .registerContract(
+          genArt721CoreV3.address,
+          ethers.utils.formatBytes32String("DUMMY_VERSION"),
+          ethers.utils.formatBytes32String("DUMMY_TYPE")
+        );
+
+      // js@na and custom@na are registered in _beforeEach; register the other two as on mainnet
+      for (const nameAndVersion of ["svg@na", "js-legacy@na"]) {
+        await config.dependencyRegistry
+          .connect(config.accounts.deployer)
+          .addDependency(
+            ethers.utils.formatBytes32String(nameAndVersion),
+            naLicenseTypeBytes,
+            "",
+            "",
+            ""
+          );
+      }
+
+      for (const nameAndVersion of [
+        "js@na",
+        "svg@na",
+        "custom@na",
+        "js-legacy@na",
+      ]) {
+        const projectId = await genArt721CoreV3.nextProjectId();
+        await genArt721CoreV3
+          .connect(config.accounts.deployer)
+          .addProject("name", config.accounts.artist.address);
+        await genArt721CoreV3
+          .connect(config.accounts.artist)
+          .updateProjectScriptType(
+            projectId,
+            ethers.utils.formatBytes32String(nameAndVersion)
+          );
+
+        const onChainStatus = await config.genArt721Generator.getOnChainStatus(
+          genArt721CoreV3.address,
+          projectId
+        );
+        expect(onChainStatus.dependencyFullyOnChain, nameAndVersion).to.be.true;
+        expect(onChainStatus.injectsDecentralizedStorageNetworkAssets).to.be
+          .false;
+        expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.false;
+      }
+    });
+
     it("returns false if dependency is not on-chain", async function () {
       const config = await loadFixture(_beforeEach);
 

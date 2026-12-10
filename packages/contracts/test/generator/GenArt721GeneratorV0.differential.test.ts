@@ -39,7 +39,8 @@ import { GUNZIP_SCRIPT_BASE64 } from "../../scripts/util/constants";
  * function that changed (getTokenHtml, getTokenHtmlBase64EncodedDataUri, getProjectScript,
  * getDependencyScript, getOnChainStatus), or identical revert data, across every token shape:
  *
- * - no dependency script, and CDN-only dependencies (js@na, svg@na, an unregistered dependency);
+ * - no dependency script, and CDN-only dependencies (js@na, svg@na, js-legacy@na, an unregistered
+ *   dependency);
  * - inlined gzip dependencies, small and large, split at uneven chunk boundaries;
  * - ES module dependencies (inlined through an import map from their ABX FS file);
  * - ClassicScript, Module, SpecialType and RawHtml project script tags; canvas before, after, none;
@@ -116,6 +117,7 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
   const JS_NA = "js@na";
   const SVG_NA = "svg@na";
   const CUSTOM_NA = "custom@na"; // RawHtml
+  const JS_LEGACY_NA = "js-legacy@na";
 
   const p5Script = 'let blah = "hello";let bleh = "goodbye";';
   const p5Gzip = zlib.gzipSync(Buffer.from(p5Script));
@@ -182,6 +184,7 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
     await add(JS_NA, "NA", "");
     await add(SVG_NA, "NA", "");
     await add(CUSTOM_NA, "NA", "");
+    await add(JS_LEGACY_NA, "MIT", "");
     await add(P5, "MIT", "https://cdn.example/p5@1.0.0/p5.min.js");
     await add(BIG, "MIT", "https://cdn.example/big@1.0.0/big.min.js");
     await add(CDN_ONLY, "MIT", "https://cdn.example/cdnonly.js");
@@ -491,6 +494,7 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
         JS_NA,
         SVG_NA,
         CUSTOM_NA,
+        JS_LEGACY_NA,
       ]) {
         for (const s of residueScripts(script)) {
           const { tokenId } = await addV3Project(config, v3, [s], dependency);
