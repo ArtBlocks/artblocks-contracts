@@ -67,4 +67,20 @@ with the zero salt, then the ProxyAdmin owner points each generator proxy at it.
 ## Rollout record
 
 Implementation `0xD727D7898cf7F30F076E41F98D28b15B3cB7918D`, at the same address on both chains (CREATE2, all-zero
-salt, initcode hash `0xbb90eb6e0d1bc37098154c5b89d67c9d117aaf18e4bef7cb4b8d81e888fed015`).
+salt, initcode hash `0xbb90eb6e0d1bc37098154c5b89d67c9d117aaf18e4bef7cb4b8d81e888fed015`), verified on Etherscan
+and Sourcify.
+
+| Step                             | Network | Transaction                                                                                                             |
+| -------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| implementation deployed          | sepolia | [`0x31831f40…cd2f`](https://sepolia.etherscan.io/tx/0x31831f40f81e65ca9dbf5004cf8aec9bc0a74d9a33b8b7cf9da3343f05d4cd2f) |
+| proxies upgraded (dev + staging) | sepolia | [`0xf81bf742…1efb`](https://sepolia.etherscan.io/tx/0xf81bf742707588380ad9eb5984af734e081ffbfb277d71a65899b3e569dc1efb) |
+| implementation deployed          | mainnet | [`0x164fbe4e…3178`](https://etherscan.io/tx/0x164fbe4e023e04faefb78da242a117f91cf295737f034dcfec159a4b69693178)         |
+| proxy upgraded                   | mainnet | [`0x7c14d6ab…2298`](https://etherscan.io/tx/0x7c14d6ab1ad24f67f5dfd8a649c1306503a1b0461c282fe9647a5a5934ac2298)         |
+
+On Sepolia, 16 tokens on each generator, including a `custom@na` project, rendered identical documents after the
+upgrade, and only that project's status changed. On mainnet, `getOnChainStatus` and the dependency name were read
+for all 957 projects just before and just after the upgrade, and 43 tokens (the 40 from the fork plus a token from
+each affected project) were rendered with `getTokenHtml`. All 43 documents were byte-identical, and exactly the six
+projects above changed, each only in `dependencyFullyOnChain`. All 500 AB500 projects now report fully on chain, and
+the gateway shows the five AB500 projects above as fully on chain. Overture's note now mentions only its
+decentralized-storage assets. The `.openzeppelin` manifests for both networks record the new implementation.
