@@ -102,17 +102,36 @@ async function main() {
     }
 
     if (admin.superAdminIsContract) {
+      // The rollout's first run had both kinds of call. A later run may find only
+      // one, so the batch describes what it actually contains.
+      const overrideCount = plan.calls.filter(
+        (call) => call.kind === "projectDependencyOverride"
+      ).length;
+      const directiveCount = plan.calls.length - overrideCount;
+      const description = [
+        directiveCount > 0
+          ? "Record, per dependency, what the on-chain generator used to hardcode: " +
+            "canvas placement and project script tag type, plus ES module loading " +
+            "for three@0.167.0."
+          : "",
+        overrideCount > 0
+          ? "Point projects whose script type is unregistered, empty or unreadable " +
+            "at the registered dependency they mean (see " +
+            "scripts/registry-driven-rendering/config.ts). Each target has no CDN " +
+            "or on-chain script, so no project loads anything new."
+          : "",
+        "During a rollout, this must execute before the generator is upgraded.",
+      ]
+        .filter(Boolean)
+        .join(" ");
       const batch = buildSafeBatch({
         chainId: environment.chainId,
         safeAddress: admin.superAdmin,
-        name: `Backfill rendering directives (${registry.label})`,
-        description:
-          "Record, per dependency, what the on-chain generator currently hardcodes: " +
-          "canvas placement and project script tag type, plus ES module loading for " +
-          "three@0.167.0. Also points projects declaring an unregistered spelling of " +
-          "a no-version script type at the registered dependency they mean, so they " +
-          "keep the canvas the generator gives them today. Must execute before the " +
-          "generator is upgraded.",
+        name:
+          directiveCount > 0
+            ? `Backfill rendering directives (${registry.label})`
+            : `Project dependency overrides (${registry.label})`,
+        description,
         transactions: plan.calls.map((call) =>
           buildBackfillSafeTx(registry.address, call)
         ),
@@ -154,7 +173,9 @@ async function main() {
     return;
   }
 
-  console.log(`Next: upgrade the generator with 4_upgrade-generator.ts.`);
+  console.log(
+    `Next, during a rollout: upgrade the generator with 4_upgrade-generator.ts.`
+  );
 }
 
 main()

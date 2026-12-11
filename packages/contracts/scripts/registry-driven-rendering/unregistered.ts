@@ -48,14 +48,24 @@ const CORE_ABI = [
 ];
 
 export type UnregisteredProject = {
-  /** The string the project declares, which no dependency record matches. */
+  /**
+   * The string the project declares, which no dependency record matches. Empty
+   * when the project declares nothing or its script type cannot be read.
+   */
   declared: string;
+  /**
+   * True when resolving the project's script type reverts, as it does on a
+   * pre-V3 core for a project with no override.
+   */
+  unreadable?: boolean;
   core: string;
   projectId: number;
 };
 
 function cachePath(networkName: string): string {
-  return path.join(CACHE_DIR, `${networkName}-unregistered.json`);
+  // @dev v2: earlier scans dropped projects that declare nothing or cannot be
+  // read, so a cache written by them would hide exactly those projects.
+  return path.join(CACHE_DIR, `${networkName}-unregistered-v2.json`);
 }
 
 /**
@@ -137,21 +147,26 @@ async function scanUnregisteredProjects(
         try {
           return {
             projectId,
-            dependency: await registry.getDependencyNameAndVersionForProject(
+            dependency: (await registry.getDependencyNameAndVersionForProject(
               core,
               projectId
-            ),
+            )) as string,
+            unreadable: false,
           };
         } catch {
-          return { projectId, dependency: "" };
+          return { projectId, dependency: "", unreadable: true };
         }
       }
     );
 
+    // An empty or unreadable script type is kept rather than skipped. Neither
+    // names a dependency: an empty one renders with the defaults and is reported
+    // as not fully on chain, and an unreadable one cannot be rendered at all.
     for (const entry of declared) {
-      if (!entry.dependency || registered.has(entry.dependency)) continue;
+      if (registered.has(entry.dependency)) continue;
       found.push({
         declared: entry.dependency,
+        ...(entry.unreadable ? { unreadable: true } : {}),
         core: ethers.utils.getAddress(core),
         projectId: entry.projectId,
       });
@@ -167,15 +182,22 @@ async function scanUnregisteredProjects(
   return found;
 }
 
+/** How a scan result is labelled in reports. */
+export function describeDeclared(project: UnregisteredProject): string {
+  if (project.declared) return project.declared;
+  return project.unreadable ? "(unreadable)" : "(empty)";
+}
+
 /** Groups a scan by the declared string, for reporting. */
 export function groupByDeclared(
   projects: UnregisteredProject[]
 ): Map<string, UnregisteredProject[]> {
   const grouped = new Map<string, UnregisteredProject[]>();
   for (const project of projects) {
-    const list = grouped.get(project.declared) ?? [];
+    const label = describeDeclared(project);
+    const list = grouped.get(label) ?? [];
     list.push(project);
-    grouped.set(project.declared, list);
+    grouped.set(label, list);
   }
   return grouped;
 }

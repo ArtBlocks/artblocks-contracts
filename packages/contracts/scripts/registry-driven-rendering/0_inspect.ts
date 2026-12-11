@@ -13,7 +13,11 @@
  */
 
 import { getNetworkName } from "../util/utils";
-import { deriveDependencyOverride, getEnvironment } from "./config";
+import {
+  deriveDependencyOverride,
+  getEnvironment,
+  reviewedOverrideFor,
+} from "./config";
 import { buildBackfillPlan, describeCall } from "./plan";
 import {
   describeSigner,
@@ -95,9 +99,18 @@ async function main() {
           declared,
           new Set(plan.dependencies.map((d) => d.nameAndVersion))
         );
+        const reviewed = projects.filter((project) =>
+          reviewedOverrideFor(networkName, project.core, project.projectId)
+        ).length;
+        const outcome = override
+          ? `override -> ${override}`
+          : reviewed === projects.length
+            ? "reviewed override (config.ts)"
+            : reviewed > 0
+              ? `${reviewed} reviewed override(s); the rest need review`
+              : "left as-is; needs review";
         console.log(
-          `    ${declared.padEnd(16)} ${String(projects.length).padStart(3)} project(s)  ` +
-            `${override ? `override -> ${override}` : "left as-is; renders with defaults"}`
+          `    ${declared.padEnd(16)} ${String(projects.length).padStart(3)} project(s)  ${outcome}`
         );
       }
     }
