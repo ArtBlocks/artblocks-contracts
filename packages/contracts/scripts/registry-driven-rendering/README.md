@@ -55,6 +55,14 @@ step of their own, so the ordering guard and the verification cover them without
 they exist. Anything the rule declines to remap is reported by `0_inspect.ts` and flagged
 `REVIEW` by `5_verify.ts` rather than silently accepted.
 
+Some projects declare no script type at all, and on cores older than V3 the registry cannot
+read one, so resolving it reverts until the project has an override. Neither case names a
+dependency, so no rule can map it. The scan reports them as `(empty)` and `(unreadable)`.
+Most are projects that never minted, so they have no token to render. The ones with tokens
+were matched by reading each project's script, and are listed in
+`REVIEWED_DEPENDENCY_OVERRIDES` in `config.ts`. The backfill builds their overrides like any
+other. An entry applies only while its project still resolves to nothing.
+
 The scan is slow and cached per network in the gitignored `rollout-baselines/`. Pass
 `REFRESH_SCAN=true` to discard it — worth doing immediately before a mainnet backfill, since
 a project added after the scan would not be in the batch.

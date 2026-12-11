@@ -15,6 +15,7 @@ import { ethers } from "hardhat";
 import {
   CanvasTagType,
   ProjectScriptTagType,
+  REVIEWED_DEPENDENCY_OVERRIDES,
   deriveCanvasTagType,
   deriveDependencyOverride,
   deriveLoadAsModule,
@@ -66,8 +67,13 @@ export type BackfillCall =
       kind: "projectDependencyOverride";
       core: string;
       projectId: number;
-      /** The unregistered string the project declares today. */
+      /**
+       * The unregistered string the project declares today. Empty for a
+       * reviewed override, where the project declares nothing or cannot be read.
+       */
       declared: string;
+      /** True when the project's script type cannot be read at all. */
+      unreadable?: boolean;
       /** The registered dependency it is pointed at. */
       nameAndVersion: string;
       nameAndVersionBytes: string;
@@ -198,8 +204,8 @@ export async function buildBackfillPlan(
 }
 
 /**
- * Points projects declaring an unregistered script type at the dependency they
- * mean, so registry-driven rendering reaches them.
+ * Points projects declaring an unregistered script type, or none at all, at the
+ * dependency they mean, so registry-driven rendering reaches them.
  *
  * These belong in the backfill rather than in a step of their own: they are
  * required before the generator upgrade for the same reason every other call is,
@@ -216,27 +222,29 @@ async function deriveOverrideCalls(
   const projects = await findUnregisteredProjects(networkName, registryAddress);
   const checkedTargets = new Set<string>();
 
+  // An override takes effect immediately, so the target must not pull in a
+  // script the project is not already loading. `@na` dependencies are
+  // placeholders with neither a CDN nor on-chain scripts; anything else is a
+  // configuration change in disguise.
+  const assertInertTarget = async (target: string) => {
+    if (checkedTargets.has(target)) return;
+    const details = await registry.getDependencyDetails(
+      ethers.utils.formatBytes32String(target)
+    );
+    if (details.preferredCDN !== "" || details.availableOnChain) {
+      throw new Error(
+        `Refusing to override projects onto ${target}: it has a preferred CDN ` +
+          `or on-chain scripts, so the override would change what those ` +
+          `projects load rather than only how they are rendered.`
+      );
+    }
+    checkedTargets.add(target);
+  };
+
   for (const project of projects) {
     const target = deriveDependencyOverride(project.declared, registered);
     if (target === null) continue;
-
-    // An override takes effect immediately, while the pre-upgrade generator is
-    // still live, so the target must not pull in a script the project is not
-    // already loading. `@na` dependencies are placeholders with neither a CDN nor
-    // on-chain scripts; anything else is a configuration change in disguise.
-    if (!checkedTargets.has(target)) {
-      const details = await registry.getDependencyDetails(
-        ethers.utils.formatBytes32String(target)
-      );
-      if (details.preferredCDN !== "" || details.availableOnChain) {
-        throw new Error(
-          `Refusing to override projects onto ${target}: it has a preferred CDN ` +
-            `or on-chain scripts, so the override would change what those ` +
-            `projects load rather than only how they are rendered.`
-        );
-      }
-      checkedTargets.add(target);
-    }
+    await assertInertTarget(target);
 
     // Idempotent: the getter returns the override once it is set.
     const resolved = await registry.getDependencyNameAndVersionForProject(
@@ -253,6 +261,50 @@ async function deriveOverrideCalls(
       nameAndVersion: target,
       nameAndVersionBytes: ethers.utils.formatBytes32String(target),
     });
+  }
+
+  // Projects that declare nothing, or cannot be read, are matched by hand rather
+  // than by rule. See `REVIEWED_DEPENDENCY_OVERRIDES`.
+  for (const entry of REVIEWED_DEPENDENCY_OVERRIDES[networkName] ?? []) {
+    if (!registered.has(entry.nameAndVersion)) {
+      throw new Error(
+        `Reviewed override target ${entry.nameAndVersion} is not registered.`
+      );
+    }
+    await assertInertTarget(entry.nameAndVersion);
+    const core = ethers.utils.getAddress(entry.core);
+
+    for (const projectId of entry.projectIds) {
+      let resolved: string | null;
+      try {
+        resolved = await registry.getDependencyNameAndVersionForProject(
+          core,
+          projectId
+        );
+      } catch {
+        resolved = null;
+      }
+      if (resolved === entry.nameAndVersion) continue;
+      if (resolved) {
+        console.warn(
+          `Skipping reviewed override for ${core} #${projectId}: it now ` +
+            `resolves to "${resolved}". Remove the entry from config.ts.`
+        );
+        continue;
+      }
+
+      calls.push({
+        kind: "projectDependencyOverride",
+        core,
+        projectId,
+        declared: "",
+        ...(resolved === null ? { unreadable: true } : {}),
+        nameAndVersion: entry.nameAndVersion,
+        nameAndVersionBytes: ethers.utils.formatBytes32String(
+          entry.nameAndVersion
+        ),
+      });
+    }
   }
 
   return calls;
@@ -273,7 +325,12 @@ export function describeCall(call: BackfillCall): string {
     case "projectDependencyOverride":
       return (
         `addProjectDependencyOverride(${call.core} #${call.projectId}, ` +
-        `${call.nameAndVersion})  — declares "${call.declared}"`
+        `${call.nameAndVersion})  — ` +
+        (call.declared
+          ? `declares "${call.declared}"`
+          : call.unreadable
+            ? "script type unreadable (reviewed)"
+            : "declares no script type (reviewed)")
       );
   }
 }
