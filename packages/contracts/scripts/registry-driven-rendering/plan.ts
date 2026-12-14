@@ -21,7 +21,7 @@ import {
   deriveLoadAsModule,
   deriveProjectScriptTagType,
 } from "./config";
-import { findUnregisteredProjects } from "./unregistered";
+import { findUnregisteredProjects, isUnreadable } from "./unregistered";
 
 const REGISTRY_ABI = [
   "function getDependencyCount() view returns (uint256)",
@@ -281,7 +281,13 @@ async function deriveOverrideCalls(
           core,
           projectId
         );
-      } catch {
+      } catch (error) {
+        // Only the registry's own revert means the project cannot be read: it
+        // returns an override without reading the core, so a project that
+        // reverts this way has none to replace. Any other error (a timeout, a
+        // rate limit) stops the plan; read as "unreadable", it would schedule
+        // this override over whatever the project resolves to now.
+        if (!isUnreadable(error)) throw error;
         resolved = null;
       }
       if (resolved === entry.nameAndVersion) continue;

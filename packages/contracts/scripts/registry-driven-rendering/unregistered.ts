@@ -62,6 +62,36 @@ export type UnregisteredProject = {
   projectId: number;
 };
 
+/**
+ * Whether `error` is a contract revert, as opposed to a failure to reach the
+ * node: a timeout, a rate limit or a dropped connection. Only a revert says
+ * something about the contract. Any other error must stop the run; treated as a
+ * revert, a transient failure would be recorded (and cached) as an unreadable
+ * project, or skip a core.
+ * @dev ethers 5 reports both as CALL_EXCEPTION. A provider failure during a call
+ * becomes "missing revert data in call exception" with the provider's error
+ * attached as `error`; a revert, with or without revert data, has none.
+ */
+export function isRevert(error: unknown): boolean {
+  const e = error as { code?: unknown; error?: unknown } | null;
+  return e?.code === "CALL_EXCEPTION" && e.error === undefined;
+}
+
+/** The registry's revert for a project with no override whose core cannot be read. */
+const UNREADABLE_REASON =
+  "Contract does not implement projectScriptDetails and has no override set.";
+
+/**
+ * Whether `error` is the registry reporting that a project has no override and
+ * its script type cannot be read from its core.
+ */
+export function isUnreadable(error: unknown): boolean {
+  return (
+    isRevert(error) &&
+    (error as { reason?: unknown }).reason === UNREADABLE_REASON
+  );
+}
+
 function cachePath(networkName: string): string {
   // @dev v2: earlier scans dropped projects that declare nothing or cannot be
   // read, so a cache written by them would hide exactly those projects.
@@ -130,13 +160,15 @@ async function scanUnregisteredProjects(
     let next: number;
     try {
       next = (await coreContract.nextProjectId()).toNumber();
-    } catch {
+    } catch (error) {
+      if (!isRevert(error)) throw error;
       continue; // core without the getter
     }
     let start = 0;
     try {
       start = (await coreContract.startingProjectId()).toNumber();
-    } catch {
+    } catch (error) {
+      if (!isRevert(error)) throw error;
       start = 0; // flagship cores number from zero
     }
 
@@ -153,7 +185,8 @@ async function scanUnregisteredProjects(
             )) as string,
             unreadable: false,
           };
-        } catch {
+        } catch (error) {
+          if (!isRevert(error)) throw error;
           return { projectId, dependency: "", unreadable: true };
         }
       }
