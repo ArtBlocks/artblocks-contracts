@@ -15,11 +15,9 @@ import {AbxfsCanonical} from "../libs/v0.8.x/AbxfsCanonical.sol";
 import {IWeb3Call} from "../interfaces/v0.8.x/IWeb3Call.sol";
 
 import "../libs/v0.8.x/Bytes32Strings.sol";
-import {JsonStatic} from "../libs/v0.8.x/JsonStatic.sol";
 import {ABHelpers} from "../libs/v0.8.x/ABHelpers.sol";
 import {InPlaceDocument} from "./InPlaceDocument.sol";
 
-import {Base64} from "@openzeppelin-5.0/contracts/utils/Base64.sol";
 import "@openzeppelin-4.7/contracts/utils/Strings.sol";
 import "@openzeppelin-4.8/contracts-upgradeable/proxy/utils/Initializable.sol";
 
@@ -60,7 +58,6 @@ interface ILegacyGenArt721CoreV2_PBAB_Flex {
 contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     using Bytes32Strings for bytes32;
     using Bytes32Strings for string;
-    using JsonStatic for JsonStatic.Json;
 
     // @dev This is an upgradable contract so we need to maintain
     // the order of the variables to ensure we don't overwrite
@@ -124,11 +121,13 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     uint256 constant PART_ABXFS_FILE = 1;
     uint256 constant PART_GUNZIP_SCRIPT = 2;
     uint256 constant PART_PROJECT_SCRIPT = 3;
+    uint256 constant PART_BASE64 = 4;
 
     /**
      * @dev A part of a token's document: `literal`, or content read into the document as it is
      * written: the ABX FS file `abxfsFileCid`, base64 encoded (PART_ABXFS_FILE), the gunzip
-     * script (PART_GUNZIP_SCRIPT), or the project script (PART_PROJECT_SCRIPT).
+     * script (PART_GUNZIP_SCRIPT), the project script (PART_PROJECT_SCRIPT), or `literal` base64
+     * encoded (PART_BASE64).
      */
     struct DocumentPart {
         uint256 kind;
@@ -146,6 +145,20 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         uint256 projectId;
         address[] bytecodeChunks;
         uint256 legacyChunkCount;
+    }
+
+    /**
+     * @dev A token's token data, a JSON object, in pieces: `literals[0]`, the base64 of
+     * `payloads[0]`, `literals[1]`, ... the base64 of `payloads[payloadCount - 1]`,
+     * `literals[payloadCount]`. The payloads are its large values (flex ONCHAIN data and web3call
+     * parameters), which are base64 encoded straight into the document rather than into a copy of
+     * the token data first.
+     */
+    struct TokenData {
+        bytes[] literals;
+        bytes[] payloads;
+        uint256 payloadCount;
+        bytes32[] dependencyRegistryAssetNameAndVersions;
     }
 
     /// @dev A token's document: `parts[0 .. partCount)` in order.
@@ -827,14 +840,20 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
     }
 
     /**
-     * @notice get external asset dependency and populate json keys and values,
-     * as well as any dependency name and version if the dependency is an
-     * ART_BLOCKS_DEPENDENCY_REGISTRY dependency.
+     * @notice Get one of a token's external asset dependencies as token data: the text that opens
+     * its JSON object, up to and including the opening quote of its `data` value, and the payload
+     * whose base64 is that value (empty for no data).
      * @param coreContract The core contract address the project belongs to.
      * @param tokenId The ID of the token to retrieve the external asset dependency for.
      * @param index The index of the external asset dependency to retrieve.
+     * @return open The object's text up to its `data` value.
+     * @return payload The bytes the `data` value is the base64 of: an ONCHAIN dependency's data, or
+     * a web3call contract's parameters as JSON (see `_getWeb3CallParameters`), after `open` ends
+     * with `#web3call#`.
+     * @return dependencyNameAndVersion An ART_BLOCKS_DEPENDENCY_REGISTRY dependency's name and
+     * version, or zero.
      */
-    function _getExternalAssetDependencyKeysAndValues(
+    function _getExternalAssetDependencyTokenData(
         address coreContract,
         uint256 tokenId,
         uint256 index
@@ -842,41 +861,26 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         internal
         view
         returns (
-            string[] memory /*keys*/,
-            JsonStatic.Json[] memory /*values*/,
-            bytes32 /*dependencyNameAndVersion*/
+            bytes memory open,
+            bytes memory payload,
+            bytes32 dependencyNameAndVersion
         )
     {
-        // get project id from token id
-        uint256 projectId = ABHelpers.tokenIdToProjectId(tokenId);
-        // default as not an art blocks dependency registry dependency
-        bytes32 dependencyNameAndVersion; // default as not an art blocks dependency registry dependency
-        // each external asset dependency has 3 fields, so pre-allocate array to avoid dynamic memory allocation
-        JsonStatic.Json[] memory dependencyValues = JsonStatic.newValuesArray(
-            3
-        );
-        string[] memory dependencyKeys = JsonStatic.newKeysArray(3);
-        // get external asset dependency with data
         IGenArt721CoreContractV3_Engine_Flex.ExternalAssetDependencyWithData
             memory externalAssetDependencyWithData = _getProjectExternalAssetDependencyByIndex({
                 coreContract: coreContract,
-                projectId: projectId,
+                projectId: ABHelpers.tokenIdToProjectId(tokenId),
                 index: index
             });
-        // populate external asset dependency json object
-        dependencyKeys[0] = "dependency_type";
-        dependencyValues[0] = JsonStatic.newStringElement({
-            value: _dependencyTypeToString(
+        open = abi.encodePacked(
+            '{"dependency_type":"',
+            _dependencyTypeToString(
                 externalAssetDependencyWithData.dependencyType
             ),
-            stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-        });
-        dependencyKeys[1] = "cid";
-        dependencyValues[1] = JsonStatic.newStringElement({
-            value: externalAssetDependencyWithData.cid,
-            stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-        });
-        dependencyKeys[2] = "data";
+            '","cid":"',
+            externalAssetDependencyWithData.cid,
+            '","data":"'
+        );
         if (
             externalAssetDependencyWithData.dependencyType ==
             IGenArt721CoreContractV3_Engine_Flex
@@ -884,193 +888,121 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                 .ONCHAIN
         ) {
             if (
-                keccak256(
-                    abi.encodePacked(externalAssetDependencyWithData.data)
-                ) == keccak256(abi.encodePacked("#web3call_contract#")) // @dev special string indicating a web3call contract
+                keccak256(bytes(externalAssetDependencyWithData.data)) ==
+                keccak256("#web3call_contract#") // @dev special string indicating a web3call contract
             ) {
                 // treat as a web3call contract, inject token parameters based on the web3call contract
-                // @dev prepend with "#web3call#" to indicate that the data should be decoded as a web3call
+                // @dev prefixed with "#web3call#" to indicate that the data should be decoded as a web3call
                 // with base64 encoded key/value pairs
-                dependencyValues[2] = JsonStatic.newStringElement({
-                    value: string.concat(
-                        "#web3call#",
-                        _getWeb3CallParameters({
-                            web3callContract: externalAssetDependencyWithData
-                                .bytecodeAddress,
-                            coreContract: coreContract,
-                            tokenId: tokenId
-                        })
-                    ),
-                    stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE // we base64 encode everything in the _getWeb3CallParameters function
+                open = abi.encodePacked(open, "#web3call#");
+                payload = _getWeb3CallParameters({
+                    web3callContract: externalAssetDependencyWithData
+                        .bytecodeAddress,
+                    coreContract: coreContract,
+                    tokenId: tokenId
                 });
             } else {
                 // @dev typical ONCHAIN dependency, assign data for ONCHAIN dependencies
-                dependencyValues[2] = JsonStatic.newStringElement({
-                    value: externalAssetDependencyWithData.data,
-                    stringEncodingFlag: JsonStatic.StringEncodingFlag.BASE64
-                });
+                payload = bytes(externalAssetDependencyWithData.data);
             }
-        } else {
-            dependencyValues[2] = JsonStatic.newStringElement({
-                value: "", // empty string for non-ONCHAIN dependencies
-                stringEncodingFlag: JsonStatic.StringEncodingFlag.BASE64
-            });
-            if (
-                externalAssetDependencyWithData.dependencyType ==
-                IGenArt721CoreContractV3_Engine_Flex
-                    .ExternalAssetDependencyType
-                    .ART_BLOCKS_DEPENDENCY_REGISTRY
-            ) {
-                // get the bytes representation of the dependencyRegistryAsset
-                dependencyNameAndVersion = externalAssetDependencyWithData
-                    .cid
-                    .stringToBytes32();
-            }
+        } else if (
+            externalAssetDependencyWithData.dependencyType ==
+            IGenArt721CoreContractV3_Engine_Flex
+                .ExternalAssetDependencyType
+                .ART_BLOCKS_DEPENDENCY_REGISTRY
+        ) {
+            // get the bytes representation of the dependencyRegistryAsset
+            dependencyNameAndVersion = externalAssetDependencyWithData
+                .cid
+                .stringToBytes32();
         }
-        return (dependencyKeys, dependencyValues, dependencyNameAndVersion);
     }
 
     /**
-     * @notice Get the token data for a given token.
+     * @notice Get the token data for a given token, in pieces (see `TokenData`). The JSON is
+     * exactly what JsonStatic wrote: string values unescaped, flex `data` values base64 encoded.
      * @param coreContract The core contract address the token belongs to.
      * @param tokenId The ID of the token to retrieve the data for.
-     * @return tokenDataJson The token data as a JSON string as bytes.
-     * @return dependencyRegistryAssetNameAndVersions Any dependency registry asset name and versions
-     * as bytes32 (will contain default-value bytes32 if not an ART_BLOCKS_DEPENDENCY_REGISTRY dependency).
+     * @return tokenData The token data, with any dependency registry asset name and versions
+     * (zero where an asset is not an ART_BLOCKS_DEPENDENCY_REGISTRY dependency).
      */
-    function _getTokenDataAndDependencyRegistryAssets(
+    function _getTokenData(
         address coreContract,
         uint256 tokenId
-    )
-        internal
-        view
-        returns (
-            bytes memory tokenDataJson,
-            bytes32[] memory dependencyRegistryAssetNameAndVersions
-        )
-    {
-        // get any flex assets
+    ) internal view returns (TokenData memory tokenData) {
         bool isFlex = _getIsFlex({coreContract: coreContract});
 
-        // build tokenData json object
-        string[] memory tokenDataKeys = isFlex
-            ? JsonStatic.newKeysArray(5)
-            : JsonStatic.newKeysArray(2);
-        JsonStatic.Json[] memory tokenDataValues = isFlex
-            ? JsonStatic.newValuesArray(5)
-            : JsonStatic.newValuesArray(2);
-
-        // token id
-        tokenDataKeys[0] = "tokenId";
-        tokenDataValues[0] = JsonStatic.newStringElement({
-            value: Strings.toString(tokenId),
-            stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-        });
-
-        // token hash
-        // @dev block scope to avoid stack too deep error
+        bytes memory literal;
         {
             // @dev Attempt to get token hash from V1 and up core contracts first.
             (bytes32 tokenHash, bool isV0CoreContract) = _getTokenHash(
                 coreContract,
                 tokenId
             );
-            if (isV0CoreContract) {
-                // @dev V0 contracts return an array of hashes, with only one hash
-                tokenDataKeys[1] = "hashes";
-                JsonStatic.Json[] memory tokenDataValuesHashes = JsonStatic
-                    .newValuesArray(1);
-                tokenDataValuesHashes[0] = JsonStatic.newStringElement({
-                    value: Strings.toHexString(uint256(tokenHash)),
-                    stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
+            // @dev V0 contracts return an array of hashes, with only one hash
+            literal = abi.encodePacked(
+                '{"tokenId":"',
+                Strings.toString(tokenId),
+                isV0CoreContract ? bytes('","hashes":["') : bytes('","hash":"'),
+                Strings.toHexString(uint256(tokenHash)),
+                isV0CoreContract ? bytes('"]') : bytes('"')
+            );
+        }
+
+        if (!isFlex) {
+            tokenData.literals = new bytes[](1);
+            tokenData.literals[0] = abi.encodePacked(literal, "}");
+            tokenData.dependencyRegistryAssetNameAndVersions = new bytes32[](0);
+            return tokenData;
+        }
+
+        // @dev all flex (V2, V3) contracts have the functions preferredArweaveGateway(),
+        // preferredIPFSGateway() and projectExternalAssetDependencyCount()
+        literal = abi.encodePacked(
+            literal,
+            ',"preferredArweaveGateway":"',
+            IGenArt721CoreContractV3_Engine_Flex(coreContract)
+                .preferredArweaveGateway(),
+            '","preferredIPFSGateway":"',
+            IGenArt721CoreContractV3_Engine_Flex(coreContract)
+                .preferredIPFSGateway(),
+            '","externalAssetDependencies":['
+        );
+        uint256 externalAssetDependencyCount = IGenArt721CoreContractV3_Engine_Flex(
+                coreContract
+            ).projectExternalAssetDependencyCount({
+                    _projectId: ABHelpers.tokenIdToProjectId(tokenId)
                 });
-                tokenDataValues[1] = JsonStatic.newArrayElement({
-                    values: tokenDataValuesHashes
+        tokenData.literals = new bytes[](externalAssetDependencyCount + 1);
+        tokenData.payloads = new bytes[](externalAssetDependencyCount);
+        tokenData.dependencyRegistryAssetNameAndVersions = new bytes32[](
+            externalAssetDependencyCount
+        );
+        for (uint256 i = 0; i < externalAssetDependencyCount; i++) {
+            (
+                bytes memory open,
+                bytes memory payload,
+                bytes32 dependencyNameAndVersion
+            ) = _getExternalAssetDependencyTokenData({
+                    coreContract: coreContract,
+                    tokenId: tokenId,
+                    index: i
                 });
+            tokenData.dependencyRegistryAssetNameAndVersions[
+                i
+            ] = dependencyNameAndVersion;
+            literal = abi.encodePacked(literal, i == 0 ? "" : ",", open);
+            if (payload.length == 0) {
+                literal = abi.encodePacked(literal, '"}');
             } else {
-                tokenDataKeys[1] = "hash";
-                tokenDataValues[1] = JsonStatic.newStringElement({
-                    value: Strings.toHexString(uint256(tokenHash)),
-                    stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-                });
+                tokenData.literals[tokenData.payloadCount] = literal;
+                tokenData.payloads[tokenData.payloadCount++] = payload;
+                literal = '"}';
             }
         }
-
-        // flex contracts have additional fields
-        dependencyRegistryAssetNameAndVersions = new bytes32[](0); // default if no assets or not flex
-        if (isFlex) {
-            // preferredIPFSGateway
-            tokenDataKeys[2] = "preferredArweaveGateway";
-            // @dev all flex (V2, V3) contracts have the function preferredArweaveGateway()
-            tokenDataValues[2] = JsonStatic.newStringElement({
-                value: IGenArt721CoreContractV3_Engine_Flex(coreContract)
-                    .preferredArweaveGateway(),
-                stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-            });
-
-            // preferredArweaveGateway
-            tokenDataKeys[3] = "preferredIPFSGateway";
-            // @dev all flex (V2, V3) contracts have the function preferredIPFSGateway()
-            tokenDataValues[3] = JsonStatic.newStringElement({
-                value: IGenArt721CoreContractV3_Engine_Flex(coreContract)
-                    .preferredIPFSGateway(),
-                stringEncodingFlag: JsonStatic.StringEncodingFlag.NONE
-            });
-
-            // externalAssetDependencies (variable length array)
-            tokenDataKeys[4] = "externalAssetDependencies";
-            // @dev pre-allocate array to avoid dynamic memory allocation of variable-length array
-            uint256 projectId = ABHelpers.tokenIdToProjectId(tokenId);
-            // @dev all flex (V2, V3) contracts have the function projectExternalAssetDependencyCount()
-            uint256 externalAssetDependencyCount = IGenArt721CoreContractV3_Engine_Flex(
-                    coreContract
-                ).projectExternalAssetDependencyCount({_projectId: projectId});
-            JsonStatic.Json[] memory externalAssetDependencies = JsonStatic
-                .newValuesArray(externalAssetDependencyCount);
-            // populate the type and version of all ART_BLOCKS_DEPENDENCY_REGISTRY dependencies
-            dependencyRegistryAssetNameAndVersions = new bytes32[](
-                externalAssetDependencyCount
-            );
-            for (uint256 i = 0; i < externalAssetDependencyCount; i++) {
-                (
-                    string[] memory dependencyKeys,
-                    JsonStatic.Json[] memory dependencyValues,
-                    bytes32 dependencyNameAndVersion
-                ) = _getExternalAssetDependencyKeysAndValues({
-                        coreContract: coreContract,
-                        tokenId: tokenId,
-                        index: i
-                    });
-                // handle ART_BLOCKS_DEPENDENCY_REGISTRY dependency type
-                if (dependencyNameAndVersion != bytes32(0)) {
-                    dependencyRegistryAssetNameAndVersions[
-                        i
-                    ] = dependencyNameAndVersion;
-                }
-
-                // build tokenData json object
-                externalAssetDependencies[i] = JsonStatic.newObjectElement({
-                    keys: dependencyKeys,
-                    values: dependencyValues
-                });
-            }
-
-            // assign externalAssetDependencies array to tokenDataValues
-            tokenDataValues[4] = JsonStatic.newArrayElement(
-                externalAssetDependencies
-            );
-        }
-
-        // build tokenData json object
-        JsonStatic.Json memory tokenData = JsonStatic.newObjectElement({
-            keys: tokenDataKeys,
-            values: tokenDataValues
-        });
-
-        // return tokenData as bytes-encoded JSON string via write function
-        return (
-            bytes(tokenData.write()),
-            dependencyRegistryAssetNameAndVersions
+        tokenData.literals[tokenData.payloadCount] = abi.encodePacked(
+            literal,
+            "]}"
         );
     }
 
@@ -1264,22 +1196,35 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         returns (bytes32[] memory dependencyRegistryAssetNameAndVersions)
     {
         // pre-fetch data to properly allocate memory for the document's parts
-        bytes memory tokenDataJson;
-        (
-            tokenDataJson,
-            dependencyRegistryAssetNameAndVersions
-        ) = _getTokenDataAndDependencyRegistryAssets({
+        TokenData memory tokenData = _getTokenData({
             coreContract: coreContract,
             tokenId: tokenId
         });
-        // @dev at most 3 parts per external asset dependency (an inlined dependency's tag), and 14
-        // others: this head, the tag closing it, the dependency's tag (3: in the body, or in the head
-        // as an inlined ES module's data), the gunzip script's tag (3), the module loader, the canvas
-        // tag, the project script's tag (3), and the tag closing the body
+        dependencyRegistryAssetNameAndVersions = tokenData
+            .dependencyRegistryAssetNameAndVersions;
+        // @dev at most 3 parts per external asset dependency (an inlined dependency's tag), 2 per
+        // token data payload (the payload and the text after it), and 14 others: this head, the tag
+        // closing it, the dependency's tag (3: in the body, or in the head as an inlined ES module's
+        // data), the gunzip script's tag (3), the module loader, the canvas tag, the project script's
+        // tag (3), and the tag closing the body
         document.parts = new DocumentPart[](
-            14 + 3 * dependencyRegistryAssetNameAndVersions.length
+            14 +
+                3 *
+                dependencyRegistryAssetNameAndVersions.length +
+                2 *
+                tokenData.payloadCount
         );
 
+        // @dev the token data script closes after the token data, with the import map after it.
+        // An ES module dependency cannot be loaded with a plain script tag, and project scripts
+        // import it by bare specifier (e.g. `import * as THREE from "three"`). An import map maps
+        // that specifier to the dependency's URL, and must appear in the head before any module
+        // is loaded.
+        bytes memory tokenDataClose = abi.encodePacked(
+            TOKEN_DATA_SCRIPT_CLOSE,
+            _getImportMapTag(dependencyNameAndVersion, dependencyDetails)
+        );
+        uint256 payloadCount = tokenData.payloadCount;
         // @dev A raw HTML dependency stores a complete HTML document as its project script
         // rather than a JavaScript program. Such a document must be injected verbatim -
         // wrapping it in a script tag both breaks HTML parsing (the document's own
@@ -1296,15 +1241,22 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                     ? bytes("")
                     : STYLE_TAG,
                 TOKEN_DATA_SCRIPT_OPEN,
-                tokenDataJson,
-                TOKEN_DATA_SCRIPT_CLOSE,
-                // @dev An ES module dependency cannot be loaded with a plain script tag, and
-                // project scripts import it by bare specifier (e.g. `import * as THREE from
-                // "three"`). An import map maps that specifier to the dependency's URL, and must
-                // appear in the head before any module is loaded.
-                _getImportMapTag(dependencyNameAndVersion, dependencyDetails)
+                tokenData.literals[0],
+                payloadCount == 0 ? tokenDataClose : bytes("")
             )
         );
+        for (uint256 i = 0; i < payloadCount; i++) {
+            _pushPart(document, PART_BASE64, bytes32(0), tokenData.payloads[i]);
+            _pushLiteral(
+                document,
+                i + 1 == payloadCount
+                    ? abi.encodePacked(
+                        tokenData.literals[i + 1],
+                        tokenDataClose
+                    )
+                    : tokenData.literals[i + 1]
+            );
+        }
         // @dev An ES module dependency with an ABX FS file is mapped to it by MODULE_LOADER_SCRIPT
         // in place of the import map above: its gzip bytes go here, inert.
         bytes32 moduleAbxfsFileCid = _getInlinedModuleAbxfsFileCid(
@@ -1344,6 +1296,9 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                 end = _appendAbxfsFile(end, part.abxfsFileCid);
             } else if (part.kind == PART_GUNZIP_SCRIPT) {
                 end = _appendGunzipScript(end);
+            } else if (part.kind == PART_BASE64) {
+                end = _writeBase64(end, part.literal);
+                InPlaceDocument.claim(end);
             } else {
                 end = _appendProjectScript(end, document.projectScript);
             }
@@ -1420,39 +1375,115 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
      * @param web3callContract The address of the contract to call.
      * @param coreContract The address of the core contract.
      * @param tokenId The ID of the token.
-     * @return The web3call parameters for the token as a json string, keys and values encoded
-     * as base64 strings, then the entire json string is encoded as base64.
+     * @return json The web3call parameters for the token as a JSON object, keys and values encoded
+     * as base64 strings: `{"<key>":"<value>",...}`, as JsonStatic wrote it. The token data holds
+     * its base64. Written once, into a buffer allocated to its exact length.
      */
     function _getWeb3CallParameters(
         address web3callContract,
         address coreContract,
         uint256 tokenId
-    ) internal view returns (string memory) {
+    ) internal view returns (bytes memory json) {
         // get the onchain data for the contract
         IWeb3Call.TokenParam[] memory tokenParams = IWeb3Call(web3callContract)
             .getTokenParams({coreContract: coreContract, tokenId: tokenId});
         uint256 tokenParamsLength = tokenParams.length;
-        // build key/value arrays for the token params
-        string[] memory keys = JsonStatic.newKeysArray(tokenParamsLength);
-        JsonStatic.Json[] memory values = JsonStatic.newValuesArray(
-            tokenParamsLength
-        );
+        // braces, and a comma between each pair
+        uint256 length = tokenParamsLength == 0 ? 2 : tokenParamsLength + 1;
         for (uint256 i = 0; i < tokenParamsLength; i++) {
-            // @dev encode the key here as base64 string, to handle any special characters
-            IWeb3Call.TokenParam memory tokenParam = tokenParams[i];
-            keys[i] = Base64.encode(bytes(tokenParam.key));
-            values[i] = JsonStatic.newStringElement({
-                value: (tokenParam.value),
-                stringEncodingFlag: JsonStatic.StringEncodingFlag.BASE64
-            });
+            // "<key>":"<value>"
+            length +=
+                5 +
+                _base64Length(bytes(tokenParams[i].key).length) +
+                _base64Length(bytes(tokenParams[i].value).length);
         }
-        // use JsonStatic to build a printable json object from the key/value arrays
-        JsonStatic.Json memory tokenParamsJson = JsonStatic.newObjectElement({
-            keys: keys,
-            values: values
-        });
-        // @dev base64 encode the entire json object for consistent encoding of data field
-        return Base64.encode(bytes(tokenParamsJson.write()));
+        uint256 ptr;
+        uint256 end;
+        assembly ("memory-safe") {
+            json := mload(0x40)
+            mstore(json, length)
+            ptr := add(json, 0x20)
+            end := add(ptr, length)
+            mstore(0x40, and(add(end, 0x1f), not(0x1f)))
+        }
+        // @dev nothing below allocates memory: each part is written at `ptr`
+        ptr = _writeByte(ptr, "{");
+        for (uint256 i = 0; i < tokenParamsLength; i++) {
+            // @dev the key is base64 encoded too, to handle any special characters
+            ptr = _writeByte(ptr, '"');
+            ptr = _writeBase64(ptr, bytes(tokenParams[i].key));
+            ptr = _writeShort(ptr, '":"', 3);
+            ptr = _writeBase64(ptr, bytes(tokenParams[i].value));
+            ptr = _writeByte(ptr, '"');
+            if (i + 1 < tokenParamsLength) {
+                ptr = _writeByte(ptr, ",");
+            }
+        }
+        ptr = _writeByte(ptr, "}");
+        assert(ptr == end);
+    }
+
+    /// @dev The length of the base64 (RFC 4648, padded) of `size` bytes.
+    function _base64Length(uint256 size) internal pure returns (uint256) {
+        return 4 * ((size + 2) / 3);
+    }
+
+    /**
+     * @dev Writes the first `length` (at most 32) bytes of `text` at `ptr`, and returns the
+     * address after them. Writes a whole word: the rest of it is zeros, which the next part writes
+     * over. Unlike `InPlaceDocument.appendBytes`, it leaves the free memory pointer alone, so it
+     * can write inside an allocated buffer.
+     */
+    function _writeShort(
+        uint256 ptr,
+        bytes32 text,
+        uint256 length
+    ) internal pure returns (uint256) {
+        assembly ("memory-safe") {
+            mstore(ptr, text)
+        }
+        return ptr + length;
+    }
+
+    /**
+     * @dev Writes one byte at `ptr`, and returns the address after it.
+     */
+    function _writeByte(uint256 ptr, bytes1 b) internal pure returns (uint256) {
+        assembly ("memory-safe") {
+            mstore8(ptr, shr(248, b))
+        }
+        return ptr + 1;
+    }
+
+    /**
+     * @dev Writes the base64 (RFC 4648, padded) of `data` at `ptr`, and returns its end. Writes up
+     * to 64 bytes of junk past the end, which the next part writes over (see InPlaceDocument).
+     * `data` must be allocated before `ptr`'s buffer, so that the two do not overlap.
+     * @dev `InPlaceDocument.encodeBase64` reads whole words, and the bytes after the data feed its
+     * last characters, so the word after `data` is zeroed while it is encoded, then restored.
+     */
+    function _writeBase64(
+        uint256 ptr,
+        bytes memory data
+    ) internal pure returns (uint256) {
+        uint256 size = data.length;
+        if (size == 0) {
+            return ptr;
+        }
+        uint256 src;
+        uint256 after_;
+        uint256 saved;
+        assembly ("memory-safe") {
+            src := add(data, 0x20)
+            after_ := add(src, size)
+            saved := mload(after_)
+            mstore(after_, 0)
+        }
+        InPlaceDocument.encodeBase64(src, size, ptr);
+        assembly ("memory-safe") {
+            mstore(after_, saved)
+        }
+        return ptr + _base64Length(size);
     }
 
     /**

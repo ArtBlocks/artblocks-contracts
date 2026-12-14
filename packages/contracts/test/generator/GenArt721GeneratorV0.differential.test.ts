@@ -46,6 +46,8 @@ import { GUNZIP_SCRIPT_BASE64 } from "../../scripts/util/constants";
  * - ClassicScript, Module, SpecialType and RawHtml project script tags; canvas before, after, none;
  * - flex external asset dependencies: IPFS, ARWEAVE, ONCHAIN, ART_BLOCKS_DEPENDENCY_REGISTRY
  *   (zero, one and many: inlined, CDN, no CDN, unregistered, module) and #web3call_contract#;
+ * - flex ONCHAIN data and web3call parameters: empty, every length mod 3, large, many, and with
+ *   characters that JSON or HTML would need escaped;
  * - V3 cores (bytecode chunks, compressed or not), flex V3 and V2 cores, and legacy V0, V1 and V2
  *   cores (string chunks); empty project scripts;
  * - malformed return data from FileDataReader, the universal bytecode storage reader, and a legacy
@@ -690,6 +692,193 @@ describe("GenArt721GeneratorV0 against the ScriptyBuilder reference [ @skip-on-c
         "web3call, configured"
       );
       expect(html).to.include("#web3call#eyJ");
+    });
+
+    // @dev The token data's flex `data` values (ONCHAIN data, and web3call parameters) are base64
+    // encoded straight into the document. These cover every length mod 3, empty values, many
+    // values, large values, and content that would break unescaped JSON or HTML if it were not
+    // encoded.
+    const SPECIAL = `"\\</script><script>{}[],:'\n\t\u00e9\u{1F600}`;
+    const exactAscii = (length: number, label: string) =>
+      deterministicBytes(Math.ceil(length / 2), label)
+        .toString("hex")
+        .slice(0, length);
+    const RESIDUE_LENGTHS = [1, 2, 3, 4, 5, 6, 31, 32, 33, 34, 63, 64, 65, 66];
+
+    it("renders ONCHAIN data of every length and content identically", async function () {
+      const config = await loadFixture(_beforeEach);
+      const flex = await deployV3(config, "GenArt721CoreV3_Engine_Flex");
+      await flex.core.updateIPFSGateway("https://ipfs.io/ipfs/");
+      await flex.core.updateArweaveGateway("https://arweave.net/");
+
+      // many ONCHAIN assets in one project, between assets of every other type
+      const { projectId, tokenId } = await addV3Project(
+        config,
+        flex,
+        ["draw();"],
+        P5
+      );
+      const add = (cidOrData: string, type: number) =>
+        flex.core.addProjectExternalAssetDependency(projectId, cidOrData, type);
+      await add("", ASSET.ONCHAIN);
+      await add("cidIpfsTest", ASSET.IPFS);
+      for (const length of RESIDUE_LENGTHS) {
+        await add(exactAscii(length, `onchain ${length}`), ASSET.ONCHAIN);
+      }
+      await add(P5, ASSET.DEPENDENCY_REGISTRY);
+      await add(SPECIAL, ASSET.ONCHAIN);
+      await add("cidArweaveTest", ASSET.ARWEAVE);
+      await add(SPECIAL.repeat(7), ASSET.ONCHAIN);
+      await add("", ASSET.ONCHAIN);
+      await flex.core.addProjectExternalAssetDependencyOnChainCompressed(
+        projectId,
+        await flex.core.getCompressed(SPECIAL.repeat(3))
+      );
+      await compareToken(
+        config,
+        flex.core.address,
+        tokenId,
+        "ONCHAIN, many lengths"
+      );
+
+      // one large ONCHAIN asset of each residue
+      for (const length of [8000, 8001, 8002]) {
+        const { projectId, tokenId } = await addV3Project(
+          config,
+          flex,
+          ["draw();"],
+          JS_NA
+        );
+        await flex.core.addProjectExternalAssetDependency(
+          projectId,
+          exactAscii(length, `large ${length}`),
+          ASSET.ONCHAIN
+        );
+        await compareToken(
+          config,
+          flex.core.address,
+          tokenId,
+          `ONCHAIN, ${length} bytes`
+        );
+      }
+
+      // the only asset is empty ONCHAIN data
+      const empty = await addV3Project(config, flex, ["draw();"], JS_NA);
+      await flex.core.addProjectExternalAssetDependency(
+        empty.projectId,
+        "",
+        ASSET.ONCHAIN
+      );
+      await compareToken(
+        config,
+        flex.core.address,
+        empty.tokenId,
+        "ONCHAIN, empty only"
+      );
+    });
+
+    it("renders web3call parameters of every shape identically", async function () {
+      const config = await loadFixture(_beforeEach);
+      const flex = await deployV3(config, "GenArt721CoreV3_Engine_Flex");
+      const web3call = await deployAndGet(
+        config,
+        "MockWeb3CallTokenParams",
+        []
+      );
+      const { projectId, tokenId } = await addV3Project(
+        config,
+        flex,
+        ["console.log(tokenData);"],
+        P5
+      );
+      await flex.core.addProjectAssetDependencyOnChainAtAddress(
+        projectId,
+        web3call.address
+      );
+      const check = async (
+        params: { key: string; value: string }[],
+        label: string
+      ) => {
+        await web3call.setTokenParams(params);
+        return compareToken(config, flex.core.address, tokenId, label);
+      };
+
+      // `{}`, base64 encoded
+      expect(await check([], "web3call, no params")).to.include(
+        '"data":"#web3call#e30="'
+      );
+      await check([{ key: "", value: "" }], "web3call, empty key and value");
+      for (const length of RESIDUE_LENGTHS) {
+        await check(
+          [{ key: "k", value: exactAscii(length, `value ${length}`) }],
+          `web3call, value of ${length} bytes`
+        );
+        await check(
+          [{ key: exactAscii(length, `key ${length}`), value: "" }],
+          `web3call, key of ${length} bytes, empty value`
+        );
+      }
+      await check(
+        [
+          { key: SPECIAL, value: SPECIAL },
+          { key: `#web3call#${SPECIAL}`, value: `{"a":"b"}` },
+        ],
+        "web3call, special characters"
+      );
+      await check(
+        Array.from({ length: 40 }, (_, i) => ({
+          key: exactAscii(1 + (i % 7), `many key ${i}`),
+          value: exactAscii((i * 13) % 70, `many value ${i}`),
+        })),
+        "web3call, 40 params"
+      );
+      for (const length of [6000, 6001, 6002]) {
+        await check(
+          [
+            { key: "small", value: "1" },
+            { key: "large", value: exactAscii(length, `large ${length}`) },
+          ],
+          `web3call, a ${length}-byte value`
+        );
+      }
+
+      // two web3call assets and ONCHAIN data in one project, after other assets
+      const multi = await addV3Project(
+        config,
+        flex,
+        ["console.log(tokenData);"],
+        P5
+      );
+      await flex.core.addProjectExternalAssetDependency(
+        multi.projectId,
+        "cidIpfsTest",
+        ASSET.IPFS
+      );
+      await flex.core.addProjectAssetDependencyOnChainAtAddress(
+        multi.projectId,
+        web3call.address
+      );
+      await flex.core.addProjectExternalAssetDependency(
+        multi.projectId,
+        SPECIAL,
+        ASSET.ONCHAIN
+      );
+      await flex.core.addProjectAssetDependencyOnChainAtAddress(
+        multi.projectId,
+        web3call.address
+      );
+      await flex.core.addProjectExternalAssetDependency(
+        multi.projectId,
+        P5,
+        ASSET.DEPENDENCY_REGISTRY
+      );
+      await web3call.setTokenParams([{ key: "a", value: SPECIAL }]);
+      await compareToken(
+        config,
+        flex.core.address,
+        multi.tokenId,
+        "two web3call assets and ONCHAIN data"
+      );
     });
 
     it("renders a V2 flex core (legacy string chunks, IPFS and Arweave assets) identically", async function () {
