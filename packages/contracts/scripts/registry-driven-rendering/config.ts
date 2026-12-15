@@ -210,3 +210,60 @@ export function deriveDependencyOverride(
   const target = `${declared.slice(0, atIndex)}@na`;
   return registered.has(target) ? target : null;
 }
+
+/**
+ * Overrides for projects the no-version rule above cannot reach, each decided by
+ * reading the project's script.
+ *
+ * Some projects declare no script type at all, and on cores older than V3 the
+ * registry cannot read one, because those cores have no `projectScriptDetails`.
+ * `getDependencyNameAndVersionForProject` then returns an empty string or
+ * reverts. Neither says which dependency the project means, so no rule can
+ * derive it. Until it has an override, the on-chain generator reports an empty
+ * project as not fully on chain, and cannot render an unreadable one at all.
+ *
+ * An entry applies only while its project still resolves to nothing. Once the
+ * project resolves to the target, or to any other dependency, it is left alone.
+ */
+export type ReviewedDependencyOverride = {
+  core: string;
+  projectIds: number[];
+  nameAndVersion: string;
+};
+
+export const REVIEWED_DEPENDENCY_OVERRIDES: Record<
+  string,
+  ReviewedDependencyOverride[]
+> = {
+  mainnet: [
+    {
+      // Pre-V3 core. Projects 0-31 on it already carry this override; 32-40 were
+      // added after that backfill. All are plain JS.
+      core: "0x68C01Cb4733a82A58D5e7bB31BdDBFF26A3A35d5",
+      projectIds: [32, 33, 34, 35, 36, 37, 38, 39, 40],
+      nameAndVersion: "js@na",
+    },
+    {
+      // V3 Flex core that stores an empty script type for these two projects.
+      // Both scripts are plain JS, and the artist's other four projects on this
+      // core declare js@na.
+      core: "0x00000007cC35dcab4a396249AEFa295A8b6E16Ba",
+      projectIds: [2, 5],
+      nameAndVersion: "js@na",
+    },
+  ],
+};
+
+/** The reviewed override listed for a project, or null if there is none. */
+export function reviewedOverrideFor(
+  network: string,
+  core: string,
+  projectId: number
+): string | null {
+  const entry = (REVIEWED_DEPENDENCY_OVERRIDES[network] ?? []).find(
+    (candidate) =>
+      candidate.core.toLowerCase() === core.toLowerCase() &&
+      candidate.projectIds.includes(projectId)
+  );
+  return entry ? entry.nameAndVersion : null;
+}

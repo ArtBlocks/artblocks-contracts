@@ -48,14 +48,74 @@ const CORE_ABI = [
 ];
 
 export type UnregisteredProject = {
-  /** The string the project declares, which no dependency record matches. */
+  /**
+   * The string the project declares, which no dependency record matches. Empty
+   * when the project declares nothing or its script type cannot be read.
+   */
   declared: string;
+  /**
+   * True when resolving the project's script type reverts, as it does on a
+   * pre-V3 core for a project with no override.
+   */
+  unreadable?: boolean;
   core: string;
   projectId: number;
 };
 
+/**
+ * Whether `error` is a contract revert, as opposed to a failure to reach the
+ * node: a timeout, a rate limit or a dropped connection. Only a revert says
+ * something about the contract. Any other error must stop the run; treated as a
+ * revert, a transient failure would be recorded (and cached) as an unreadable
+ * project, or skip a core.
+ * @dev ethers 5 reports both as CALL_EXCEPTION. When the node's error carries
+ * revert data (even "0x"), ethers decodes it and attaches nothing. When it does
+ * not, ethers reports "missing revert data in call exception" with the node's
+ * error attached as `error`. That happens for a provider failure, and also for
+ * a revert without data on a node that omits the field. The attached error
+ * mentions a revert only in the second case, the test ethers itself applies.
+ */
+export function isRevert(error: unknown): boolean {
+  const e = error as { code?: unknown; error?: unknown } | null;
+  if (e?.code !== "CALL_EXCEPTION") return false;
+  return e.error === undefined || mentionsRevert(e.error);
+}
+
+/** Whether a node's error, or any error or JSON body nested in it, reports a revert. */
+function mentionsRevert(value: unknown, depth = 0): boolean {
+  if (value == null || depth > 8) return false;
+  if (typeof value === "string") {
+    try {
+      return mentionsRevert(JSON.parse(value), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof value !== "object") return false;
+  const { message } = value as { message?: unknown };
+  if (typeof message === "string" && /revert/i.test(message)) return true;
+  return Object.values(value).some((v) => mentionsRevert(v, depth + 1));
+}
+
+/** The registry's revert for a project with no override whose core cannot be read. */
+const UNREADABLE_REASON =
+  "Contract does not implement projectScriptDetails and has no override set.";
+
+/**
+ * Whether `error` is the registry reporting that a project has no override and
+ * its script type cannot be read from its core.
+ */
+export function isUnreadable(error: unknown): boolean {
+  return (
+    isRevert(error) &&
+    (error as { reason?: unknown }).reason === UNREADABLE_REASON
+  );
+}
+
 function cachePath(networkName: string): string {
-  return path.join(CACHE_DIR, `${networkName}-unregistered.json`);
+  // @dev v2: earlier scans dropped projects that declare nothing or cannot be
+  // read, so a cache written by them would hide exactly those projects.
+  return path.join(CACHE_DIR, `${networkName}-unregistered-v2.json`);
 }
 
 /**
@@ -120,13 +180,15 @@ async function scanUnregisteredProjects(
     let next: number;
     try {
       next = (await coreContract.nextProjectId()).toNumber();
-    } catch {
+    } catch (error) {
+      if (!isRevert(error)) throw error;
       continue; // core without the getter
     }
     let start = 0;
     try {
       start = (await coreContract.startingProjectId()).toNumber();
-    } catch {
+    } catch (error) {
+      if (!isRevert(error)) throw error;
       start = 0; // flagship cores number from zero
     }
 
@@ -137,21 +199,27 @@ async function scanUnregisteredProjects(
         try {
           return {
             projectId,
-            dependency: await registry.getDependencyNameAndVersionForProject(
+            dependency: (await registry.getDependencyNameAndVersionForProject(
               core,
               projectId
-            ),
+            )) as string,
+            unreadable: false,
           };
-        } catch {
-          return { projectId, dependency: "" };
+        } catch (error) {
+          if (!isRevert(error)) throw error;
+          return { projectId, dependency: "", unreadable: true };
         }
       }
     );
 
+    // An empty or unreadable script type is kept rather than skipped. Neither
+    // names a dependency: an empty one renders with the defaults and is reported
+    // as not fully on chain, and an unreadable one cannot be rendered at all.
     for (const entry of declared) {
-      if (!entry.dependency || registered.has(entry.dependency)) continue;
+      if (registered.has(entry.dependency)) continue;
       found.push({
         declared: entry.dependency,
+        ...(entry.unreadable ? { unreadable: true } : {}),
         core: ethers.utils.getAddress(core),
         projectId: entry.projectId,
       });
@@ -167,15 +235,22 @@ async function scanUnregisteredProjects(
   return found;
 }
 
+/** How a scan result is labelled in reports. */
+export function describeDeclared(project: UnregisteredProject): string {
+  if (project.declared) return project.declared;
+  return project.unreadable ? "(unreadable)" : "(empty)";
+}
+
 /** Groups a scan by the declared string, for reporting. */
 export function groupByDeclared(
   projects: UnregisteredProject[]
 ): Map<string, UnregisteredProject[]> {
   const grouped = new Map<string, UnregisteredProject[]>();
   for (const project of projects) {
-    const list = grouped.get(project.declared) ?? [];
+    const label = describeDeclared(project);
+    const list = grouped.get(label) ?? [];
     list.push(project);
-    grouped.set(project.declared, list);
+    grouped.set(label, list);
   }
   return grouped;
 }
