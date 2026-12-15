@@ -68,13 +68,33 @@ export type UnregisteredProject = {
  * something about the contract. Any other error must stop the run; treated as a
  * revert, a transient failure would be recorded (and cached) as an unreadable
  * project, or skip a core.
- * @dev ethers 5 reports both as CALL_EXCEPTION. A provider failure during a call
- * becomes "missing revert data in call exception" with the provider's error
- * attached as `error`; a revert, with or without revert data, has none.
+ * @dev ethers 5 reports both as CALL_EXCEPTION. When the node's error carries
+ * revert data (even "0x"), ethers decodes it and attaches nothing. When it does
+ * not, ethers reports "missing revert data in call exception" with the node's
+ * error attached as `error`. That happens for a provider failure, and also for
+ * a revert without data on a node that omits the field. The attached error
+ * mentions a revert only in the second case, the test ethers itself applies.
  */
 export function isRevert(error: unknown): boolean {
   const e = error as { code?: unknown; error?: unknown } | null;
-  return e?.code === "CALL_EXCEPTION" && e.error === undefined;
+  if (e?.code !== "CALL_EXCEPTION") return false;
+  return e.error === undefined || mentionsRevert(e.error);
+}
+
+/** Whether a node's error, or any error or JSON body nested in it, reports a revert. */
+function mentionsRevert(value: unknown, depth = 0): boolean {
+  if (value == null || depth > 8) return false;
+  if (typeof value === "string") {
+    try {
+      return mentionsRevert(JSON.parse(value), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof value !== "object") return false;
+  const { message } = value as { message?: unknown };
+  if (typeof message === "string" && /revert/i.test(message)) return true;
+  return Object.values(value).some((v) => mentionsRevert(v, depth + 1));
 }
 
 /** The registry's revert for a project with no override whose core cannot be read. */
