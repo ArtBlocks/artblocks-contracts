@@ -437,7 +437,7 @@ unrelated; the baseline records the failure so it is not later read as a regress
   spelling, so it is left as-is. `p5` never received a canvas, so nothing changes for it.
   Resolved 2026-12-16 by registering the dependency it declares: `p5@1.11.11` is now in the
   registry with its ABX FS file (`deployments/abxfs/p5-1.11.11.md`), and the project, Tigerbob
-  Mystery Garden, renders fully on chain.
+  Charm Packs, renders fully on chain.
 - `cannon-es@0.20.0` is an ES module — its on-chain script ends in `export{CANNON}` — but is
   registered with `loadAsModule` false, so the generator would emit it as a classic script and the
   export would raise a syntax error. Nothing renders wrong today: no live project uses it, which is
