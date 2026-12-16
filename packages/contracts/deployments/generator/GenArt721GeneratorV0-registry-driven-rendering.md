@@ -332,6 +332,31 @@ overrides: the remap is visible in the registry and invisible in the output. Tho
 `.openzeppelin/mainnet.json` has been synced with `forceImport` so future upgrades validate against
 the deployed layouts.
 
+### Follow-up: reviewed overrides and `tone@15.0.4` (2026-12-16)
+
+The no-version rule cannot reach projects that declare no script type, or whose script type cannot
+be read because their core predates V3. Eleven such mainnet projects have tokens. Each was matched
+by reading its script (all plain JS) and listed in `REVIEWED_DEPENDENCY_OVERRIDES`, and the
+backfill pointed them at `js@na`:
+
+| Core | Projects | Before | After |
+|---|---|---|---|
+| `0x68C01Cb4…35d5` (pre-V3) | 32–40 | script type unreadable; `getTokenHtml` and `getOnChainStatus` reverted | renders with its canvas, fully on chain |
+| `0x00000007…16ba` (V3 Flex) | 2, 5 | empty script type; rendered without a canvas, reported not fully on chain | renders with its canvas, fully on chain |
+
+The same `superAdmin` Safe batch gave `tone@15.0.4`, registered after the backfill, the
+`CanvasBeforeProjectScript` the backfill gives every `tone` version. No project declares
+`tone@15.0.4` as its dependency, so this changes no page today.
+
+| Step | Sender | Transaction | Block |
+|---|---|---|---|
+| 11 project overrides + `tone@15.0.4` canvas, one batch | `superAdmin` Safe | `0x127956fbb15927cf5452b0eeb95a9dad7c9ab0fa6d65c58d23dfaa7458b7d2ce` | 26,645,448 |
+
+A fork rehearsal of the batch read every mainnet project before and after: exactly these eleven
+changed, and 39 of 40 sample tokens rendered byte-identical documents. The fortieth is project 5
+on `0x00000007…16ba`, one of the eleven, whose document gained only its canvas. Live, all eleven
+resolve to `js@na`, report fully on chain, and render token 0 byte-identical to the rehearsal.
+
 ## Deployed addresses
 
 The registry and the generator share a ProxyAdmin and Safe on mainnet.
@@ -410,6 +435,9 @@ unrelated; the baseline records the failure so it is not later read as a regress
   the better fix where the string is a real version.
 - One mainnet project declares `p5@1.11.11`, which is not registered and is not a no-version
   spelling, so it is left as-is. `p5` never received a canvas, so nothing changes for it.
+  Resolved 2026-12-16 by registering the dependency it declares: `p5@1.11.11` is now in the
+  registry with its ABX FS file (`deployments/abxfs/p5-1.11.11.md`), and the project, Tigerbob
+  Mystery Garden, renders fully on chain.
 - `cannon-es@0.20.0` is an ES module — its on-chain script ends in `export{CANNON}` — but is
   registered with `loadAsModule` false, so the generator would emit it as a classic script and the
   export would raise a syntax error. Nothing renders wrong today: no live project uses it, which is

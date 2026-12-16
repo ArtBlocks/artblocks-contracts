@@ -173,6 +173,7 @@ Each file was checked three ways:
 | `fixed_cannon-es@0.20.0` (Sepolia) | `cannon-es-0.20.0.js`         | `0x36c4e11c7135163a7a447bcd8db3b908ce688a1c6b4340a8f5ae9ab3dc6dcf1a` | 37,398     | yes               |
 | `p5@1.0.0`                         | `p5-1.0.0.min.js`             | `0xd51a97d197e052299e2ef11718c4185435ea3d14ec04ec3276c807dc5d1654d0` | 163,587    | yes               |
 | `p5@1.9.0`                         | `p5-1.9.0.min.js`             | `0x844bec3f01d7c791ff6a3fde5fb5abcde35d9e615abbe0560df62ca0d7fe9578` | 243,275    | yes               |
+| `p5@1.11.11`                       | `p5-1.11.11.min.js`           | `0x527a3ba821621d8a3ac01109cc2f5a68205fb607b2fc614bcfa27c6e19d06991` | 252,477    | yes, 2026-12-16   |
 | `paper@0.12.15`                    | `paper-0.12.15.min.js`        | `0x0d5097971b2cd7c7dc59d2213bd442d2526e45f50fe3e8ca1d6ae0cc9d439826` | 83,273     | yes               |
 | `processing-js@1.4.6`              | `processing-1.4.6.min.js`     | `0xa33cd228c16aba9b2a86b472f597b94337c4dd5518b5c118ea64046be9fbf35a` | 66,156     | yes               |
 | `regl@2.1.0`                       | `regl-2.1.0.min.js`           | `0xbf30a9ec155317aa59f566a10586e806aedb8fd4c81d8b3e03daed11f2446ec1` | 28,736     | yes               |
@@ -180,11 +181,18 @@ Each file was checked three ways:
 | `three@0.160.0`                    | `three-0.160.0.min.js`        | `0xb365a3d2493703623eeaa3ed28d0bdacbc12ee85e0b68027e3466f8a4a34ffd8` | 167,719    | yes               |
 | `three@0.167.0`                    | `three-0.167.0.module.min.js` | `0x46fe31692681614abe4d030fbc978b11e87c651605a1da9180dc1806da1447a5` | 170,163    | **no**, ES module |
 | `tone@14.8.15`                     | `tone-14.8.15.js`             | `0x327cd7e8d6b062e9405d5c5f695818adfb6d0d3f21b03184d9dbefffc23db2cd` | 79,558     | yes               |
+| `tone@15.0.4`                      | `tone-15.0.4.min.js`          | `0x1c6b6962bedbe53202cbd083dd7cdb573cb37c250f1bdc7567a91dc41236f96b` | 81,840     | yes, 2026-12-16   |
 | `twemoji@14.0.2`                   | `twemoji-14.0.2.min.js`       | `0x30ab39eed50b480765c45231a9e0ea677847de7a3c07f482c5e6b7c7ff3cda23` | 4,196      | yes               |
 | `zdog@1.1.2`                       | `zdog-1.1.2.min.js`           | `0x5ce0603da3175336e4c7a1e92d23065245f8e80e4ed6808591f94d4bb4d25890` | 7,258      | yes               |
 
 `cannon-es-0.20.0.js` is the exception to the CDN check: it is the build the registry itself stored, read back
 from the registry and gunzipped, not its `preferredCDN` file (`deployments/abxfs/cannon-es.md`).
+
+`p5@1.11.11` and `tone@15.0.4` came after the rollout, on Sepolia and mainnet only. Each file matches its
+`preferredCDN` file and cdnjs's SRI hash, and each generator's `getDependencyScript` decodes to it. Sepolia's dev
+registry registered both with their files. Mainnet registered `p5@1.11.11` with its file, and set the file on
+`tone@15.0.4`, which it already listed. See
+`deployments/abxfs/p5-1.11.11.md` and `deployments/abxfs/tone-15.0.4.md`.
 
 `zdog@1.1.2`'s `preferredCDN` floats on `zdog@1` and now serves 1.1.3. Step 2 pins it to
 `https://unpkg.com/zdog@1.1.2/dist/zdog.dist.min.js`, which serves the exact file on ABX FS. The

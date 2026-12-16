@@ -160,7 +160,8 @@ only the on-chain page is affected.
 Step 3 did not wait for the project. The fix goes through the registry instead of the project's own loader:
 
 1. **Registry:** `tone@15.0.4` is registered (added with step 3 on mainnet): MIT, preferred CDN
-   `https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js`, no ABX FS file.
+   `https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js`. It had no ABX FS file then; since 2026-12-16
+   it has one ([`tone-15.0.4.md`](../abxfs/tone-15.0.4.md)), which changes how step 2 loads it (see below).
 2. **Artist:** adds it to project 0 as a flex dependency registry asset,
    `addProjectExternalAssetDependency(0, "tone@15.0.4", 3)`. Type 3 is `ART_BLOCKS_DEPENDENCY_REGISTRY`, which the
    project's core (`GenArt721CoreV3_Engine_Flex` v3.2.5) supports. Both generators then load Tone.js with a classic
@@ -180,6 +181,13 @@ Tested on a mainnet fork (block 26595171) with the upgraded generator and the fi
   response delayed 2 seconds. Between steps 2 and 3, they rendered in 24 of 24.
 - The on-chain page costs about 10.8M gas (`getTokenHtml`). `getOnChainStatus` reports the dependency as fully on
   chain and Tone.js as an off-chain flex dependency registry asset.
+
+**Since `tone@15.0.4` has an ABX FS file (2026-12-16), retest before step 2.** The on-chain generator emits a flex
+dependency registry asset the way it emits a project's dependency, so the asset is no longer a `<script src>` from
+cdnjs. It is an inert gzip script in the head, which the gunzip script later in the body inflates and runs. The
+load-order results above were measured with the CDN tag, so they do not carry over: render the page in browsers
+again before the artist adds the asset. As of 2026-12-16 the asset has not been added, and the project still loads
+Tone.js through its own loader.
 
 ## Rollout record
 
