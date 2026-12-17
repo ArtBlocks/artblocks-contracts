@@ -17,6 +17,7 @@ import {IWeb3Call} from "../interfaces/v0.8.x/IWeb3Call.sol";
 import "../libs/v0.8.x/Bytes32Strings.sol";
 import {ABHelpers} from "../libs/v0.8.x/ABHelpers.sol";
 import {InPlaceDocument} from "./InPlaceDocument.sol";
+import {IPFS_GATEWAY_FALLBACK_SCRIPT} from "./IpfsGatewayFallbackScript.sol";
 
 import "@openzeppelin-4.7/contracts/utils/Strings.sol";
 import "@openzeppelin-4.8/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -152,13 +153,15 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
      * `payloads[0]`, `literals[1]`, ... the base64 of `payloads[payloadCount - 1]`,
      * `literals[payloadCount]`. The payloads are its large values (flex ONCHAIN data and web3call
      * parameters), which are base64 encoded straight into the document rather than into a copy of
-     * the token data first.
+     * the token data first. `hasPreferredIPFSGateway` is true when the token's core contract
+     * is a flex contract that sets a preferred IPFS gateway.
      */
     struct TokenData {
         bytes[] literals;
         bytes[] payloads;
         uint256 payloadCount;
         bytes32[] dependencyRegistryAssetNameAndVersions;
+        bool hasPreferredIPFSGateway;
     }
 
     /// @dev A token's document: `parts[0 .. partCount)` in order.
@@ -958,16 +961,23 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
 
         // @dev all flex (V2, V3) contracts have the functions preferredArweaveGateway(),
         // preferredIPFSGateway() and projectExternalAssetDependencyCount()
-        literal = abi.encodePacked(
-            literal,
-            ',"preferredArweaveGateway":"',
-            IGenArt721CoreContractV3_Engine_Flex(coreContract)
-                .preferredArweaveGateway(),
-            '","preferredIPFSGateway":"',
-            IGenArt721CoreContractV3_Engine_Flex(coreContract)
-                .preferredIPFSGateway(),
-            '","externalAssetDependencies":['
-        );
+        {
+            string
+                memory preferredIPFSGateway = IGenArt721CoreContractV3_Engine_Flex(
+                    coreContract
+                ).preferredIPFSGateway();
+            tokenData.hasPreferredIPFSGateway =
+                bytes(preferredIPFSGateway).length > 0;
+            literal = abi.encodePacked(
+                literal,
+                ',"preferredArweaveGateway":"',
+                IGenArt721CoreContractV3_Engine_Flex(coreContract)
+                    .preferredArweaveGateway(),
+                '","preferredIPFSGateway":"',
+                preferredIPFSGateway,
+                '","externalAssetDependencies":['
+            );
+        }
         uint256 externalAssetDependencyCount = IGenArt721CoreContractV3_Engine_Flex(
                 coreContract
             ).projectExternalAssetDependencyCount({
@@ -1179,7 +1189,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
 
     /**
      * @notice Allocates a token's document parts and adds the start of its head: the default
-     * style, token data and import map.
+     * style, token data, import map and, when the core contract sets a preferred IPFS gateway,
+     * the IPFS gateway fallback script.
      * @param document The document, memory reference; modified in place.
      * @return dependencyRegistryAssetNameAndVersions The token's flex dependency registry assets,
      * whose script tags follow in the head (zero for other assets).
@@ -1220,9 +1231,15 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         // import it by bare specifier (e.g. `import * as THREE from "three"`). An import map maps
         // that specifier to the dependency's URL, and must appear in the head before any module
         // is loaded.
+        // @dev When the core contract sets a preferred IPFS gateway, the IPFS gateway fallback
+        // script follows: it reads that gateway from the token data, and must run before the
+        // project script makes any request. See IpfsGatewayFallbackScript.sol.
         bytes memory tokenDataClose = abi.encodePacked(
             TOKEN_DATA_SCRIPT_CLOSE,
-            _getImportMapTag(dependencyNameAndVersion, dependencyDetails)
+            _getImportMapTag(dependencyNameAndVersion, dependencyDetails),
+            tokenData.hasPreferredIPFSGateway
+                ? IPFS_GATEWAY_FALLBACK_SCRIPT
+                : bytes("")
         );
         uint256 payloadCount = tokenData.payloadCount;
         // @dev A raw HTML dependency stores a complete HTML document as its project script
