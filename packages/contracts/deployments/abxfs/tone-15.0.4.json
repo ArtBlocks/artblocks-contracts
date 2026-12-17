@@ -1,0 +1,60 @@
+{
+  "name": "tone@15.0.4",
+  "description": "Tone.js 15.0.4, the minified build cdnjs serves, stored on ABX FS so the on-chain generator inlines it for projects using tone@15.0.4.",
+  "file": {
+    "cid": "0x1c6b6962bedbe53202cbd083dd7cdb573cb37c250f1bdc7567a91dc41236f96b",
+    "name": "tone-15.0.4.min.js",
+    "mimeType": "application/javascript",
+    "codec": "gzip",
+    "chunks": 4,
+    "decodedBytes": 343235,
+    "decodedSha256": "bc8ecacdc8918bfb15e746edad6e85cde75b94d811bc4c756f466ba5be3bc86a",
+    "gzipBytes": 81840,
+    "gzipSha256": "ac82b369d1105e68e1f7a0e3423c7d96cc0164b5b1e5239057f470a9ac2e4a15"
+  },
+  "source": {
+    "url": "https://cdnjs.cloudflare.com/ajax/libs/tone/15.0.4/Tone.min.js",
+    "sri": "sha512-D49pMb6JRUrT0chc8X9rktHjmeYuXTjcxiBaf3m18Jz1fGpHEvIdwGByToifV9ItI3qGFMFB7ezYvDkUx8ORkw==",
+    "note": "the bytes cdnjs serves at the dependency's preferredCDN URL; the SHA-512 is cdnjs's SRI hash"
+  },
+  "storage": {
+    "tool": "@artblocks/abxfs-cli@0.9.0",
+    "command": "abxfs upload ./tone-15.0.4.min.js --codec gzip --no-fastlz --chain <chain> --yes",
+    "codec": "gzip",
+    "fastlz": false,
+    "gzip": "Node zlib.gzipSync defaults (what the CLI stores)",
+    "contentOnly": true
+  },
+  "uploader": "0x8b7C193bdF2295912B3409A43b0384E14981DF65",
+  "uploaded": {
+    "sepolia": "2026-12-15",
+    "ethereum": "2026-12-16"
+  },
+  "chains": {
+    "sepolia": {
+      "chainId": 11155111,
+      "transactions": [
+        "0x48bc1d948a474b9ef97f1ad6a5f7519b57da73a4794130409d9fdb01f97ce821",
+        "0xd0423f36bad5a2d8162b91053c46f4719605890c0c722d995796afbce6933374",
+        "0x084e910913ccfa53f8c8fdca02d8fd08d6d1ea99a05260b7b778abe0aeb06107",
+        "0x036c4c38c828629ef681671824d1edbbad99cf8494eb7c4bf65224bc068b6f5f",
+        "0x82c1c1ca5a512881f4bdf2973afd6beefeee2e44d1f2a67152f96df4997b39bc",
+        "0xa30e74c8c996252e55d7566eeebf8df89ccfe67c9e6140d08274928943eb157e"
+      ],
+      "gasUsed": 130410584,
+      "feeWei": "135068960290800"
+    },
+    "ethereum": {
+      "chainId": 1,
+      "transactions": [
+        "0x37aca2858649e3020369315ee9325168b62ad529947d5dee9939d3b11a7cabf1",
+        "0x3262d91f298b4fdc425f890f270949beaf8064a184ef9f6daead97852e45e775",
+        "0xae5d3b949ec84431b9431d28ef1e055e1a287c1c0d217f15ee8038054f09bfb6",
+        "0xf951fdc15c8274b3f0bf174287aacecf21870f4450416158384cd9e3c77d21bf"
+      ],
+      "gasUsed": 19001172,
+      "feeWei": "3076812399924740"
+    }
+  },
+  "feeNote": "feeWei is gasUsed x effectiveGasPrice from each receipt"
+}

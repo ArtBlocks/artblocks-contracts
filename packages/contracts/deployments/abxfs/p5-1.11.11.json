@@ -1,0 +1,71 @@
+{
+  "name": "p5@1.11.11",
+  "description": "p5.js 1.11.11, the minified build cdnjs serves, stored on ABX FS so the on-chain generator inlines it for projects declaring p5@1.11.11.",
+  "file": {
+    "cid": "0x527a3ba821621d8a3ac01109cc2f5a68205fb607b2fc614bcfa27c6e19d06991",
+    "name": "p5-1.11.11.min.js",
+    "mimeType": "application/javascript",
+    "codec": "gzip",
+    "chunks": 11,
+    "decodedBytes": 1057680,
+    "decodedSha256": "1343f616bf9914da8253faae00201ea5f72772916998bc6add4c2a07e00a662c",
+    "gzipBytes": 252477,
+    "gzipSha256": "3cb6d5a5d1782bc391c8142683057da44fc9059960f3d75b347ba4680ec5c3ba"
+  },
+  "source": {
+    "url": "https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.11/p5.min.js",
+    "sri": "sha512-xqEuUVj4XaX2HOmYdxpMyLvSNHs8MIw1k79q2n/JWD/DQwuyYdLuLcB57B0iSYMNWjhKJw2m+htSRR7YFYUubQ==",
+    "note": "the bytes cdnjs serves at the dependency's preferredCDN URL; the SHA-512 is cdnjs's SRI hash"
+  },
+  "storage": {
+    "tool": "@artblocks/abxfs-cli@0.9.0",
+    "command": "abxfs upload ./p5-1.11.11.min.js --codec gzip --no-fastlz --chain <chain> --yes",
+    "codec": "gzip",
+    "fastlz": false,
+    "gzip": "Node zlib.gzipSync defaults (what the CLI stores)",
+    "contentOnly": true
+  },
+  "uploader": "0x8b7C193bdF2295912B3409A43b0384E14981DF65",
+  "uploaded": {
+    "sepolia": "2026-12-15",
+    "ethereum": "2026-12-16"
+  },
+  "chains": {
+    "sepolia": {
+      "chainId": 11155111,
+      "transactions": [
+        "0x331b4665f8e2ffe3881f05cb75d2277c57af4a05f2c7791ecd0e4adc52a13c4e",
+        "0xdc37656f9004592a262b3b851ff782b9c1038ac953da509387a73943cff30c3f",
+        "0x4b79b4b114d84b4c5685057d4248aabfca21dbbdd840b178897600a7929a1512",
+        "0x1f4817be17bfab2e9d8936d45eaa12a506103f0ce1111af9370cd517588da64b",
+        "0x67aa24a9bf30a632f52f056c0741d1b73da5f31bebb94c869439ee28da8df11e",
+        "0xba5a4890f41639f96a78640491c6e58c3133de3e6025ce8b98b9a3e6cbcb38be",
+        "0x03e936bafdb7177894ce3d68174c96b25ba1229f581b75213cec7bf4a35216eb",
+        "0x109c7e408104b2f1005501b8b32823077ed6c60700f32254d7f046ad3091674e",
+        "0xa710dda69792052f3c974b51c63c68554f96f450702d0018af1d074533e1a7b3",
+        "0xd6ef24be974cffe6f20d3150f924412f192317faeb164fe5f6451f3ff9087711",
+        "0x15c232eb7c226aaa757c6b589617100d59ba096f92f2061769a37c9db70be4bb",
+        "0x593a9bc0d66a82b96c8a165b22af22fcde3688ef5cb6def366188a453c8ef30f",
+        "0x6519b7d7f5e247911c68d0a14f5f5580a46f5e4f1c3aae7ddc5be8938043db43"
+      ],
+      "gasUsed": 399799615,
+      "feeWei": "409891480547001"
+    },
+    "ethereum": {
+      "chainId": 1,
+      "transactions": [
+        "0xce151abf54fddc31f4ee3b2a695d88bf5437e1169182c00db9c94c7fb4f6abe8",
+        "0xde8598288ba75407ca6147855af4a60aa98eedb5f0d39e8a4dccdfd544773edb",
+        "0xdada9b3bce2ac43e173e7ed8f928497a1c6e2762327287898fb749a58f144ec6",
+        "0x9c7a4040db02b6e348bff643314296e17eb139d516a55d0453a38888f4983e6b",
+        "0x29bb93dd17aa093ba0fe0057d4c3076d44c50b29dfa767f40d40243a7e1dd7e3",
+        "0x48a052915f2e6deb5ece4cb9e75047001835b651217bb2500b06723665a96042",
+        "0x41d719ef682db32fbec7e45b8e2033da7bc7c148584799025af44be9e32c0167",
+        "0x0670843221e01d48b63098c46b878923b0ad27c9caf3c0d04c8a9708ab72f7ae"
+      ],
+      "gasUsed": 58004316,
+      "feeWei": "8759368526292432"
+    }
+  },
+  "feeNote": "feeWei is gasUsed x effectiveGasPrice from each receipt"
+}
