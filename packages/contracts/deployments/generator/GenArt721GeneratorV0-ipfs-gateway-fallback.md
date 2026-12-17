@@ -54,8 +54,22 @@ The content of the first four is still pinned on IPFS.
 The core's preferred IPFS gateway is a value the core's admin can change at any time, including for projects whose
 scripts are locked. Nothing in the document checks a response against its CID. If the script loaded code from that
 gateway, the gateway's operator could run code in documents of projects that never chose it. So the script never
-retries a `script` element and never redirects `import()`. A response from the core's gateway can only stand in for
-data the project asked for, after the project's own request failed.
+retries a `script` element and never redirects `import()`. A response from the core's gateway only stands in for a
+`fetch`, image or media request the project made, after the project's own request failed.
+
+The core's gateway is still trusted with those bytes, as the hard-coded gateway was, and a project that runs fetched
+bytes as code would run what the core's gateway returns. Among the 52 projects:
+
+- Raga.fm and Neural Prometheus fetch libraries and run them, and both fetch them from the core's preferred gateway
+  first. The fallback gives no new host a way to run code in them.
+- INFINITE | 無限 and Time after vessels would fetch onnxruntime's WebAssembly, but only after the `import()` of
+  onnxruntime from the same host has succeeded. The fallback does not touch that `import()`.
+- Spongenuity's Portrait Lab would put a fetched SVG into the page, but its own library no longer loads (403), so it
+  stops before that.
+
+Checking each response against its CID would remove this trust. The Bright Moments gateway serves the CAR responses
+that would need, but verifying them in the document means parsing CAR, dag-pb and UnixFS data, which would make the
+script much larger, and the runtime is already 20,725 of the 24,576 bytes a contract can have.
 
 ## Change
 
