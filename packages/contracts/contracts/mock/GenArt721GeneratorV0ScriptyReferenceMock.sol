@@ -23,6 +23,7 @@ import "@openzeppelin-4.7/contracts/utils/Strings.sol";
 import "@openzeppelin-4.8/contracts-upgradeable/proxy/utils/Initializable.sol";
 
 import {IScriptyBuilderV2, HTMLRequest, HTMLTagType, HTMLTag} from "scripty.sol/contracts/scripty/interfaces/IScriptyBuilderV2.sol";
+import {IPFS_GATEWAY_FALLBACK_SCRIPT} from "../generator/IpfsGatewayFallbackScript.sol";
 
 // @dev legacy interface for V2 flex contracts - used to get external legacy asset dependencies
 interface ILegacyGenArt721CoreV2_PBAB_Flex {
@@ -524,6 +525,22 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
     }
 
     /**
+     * @notice Whether a core contract is a flex contract that sets a preferred IPFS gateway.
+     * @param coreContract The core contract address to check.
+     */
+    function _getHasPreferredIPFSGateway(
+        address coreContract
+    ) internal view returns (bool) {
+        return
+            _getIsFlex(coreContract) &&
+            bytes(
+                IGenArt721CoreContractV3_Engine_Flex(coreContract)
+                    .preferredIPFSGateway()
+            ).length >
+            0;
+    }
+
+    /**
      * @notice Get the isFlex status for a given core contract.
      * @dev uses the existence of preferredIPFSGateway function as indicator for flex contracts.
      * @param coreContract The core contract address to check if it is a flex contract.
@@ -961,9 +978,10 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         // @dev memoize length for efficiency
         uint256 dependencyRegistryAssetNamesAndVersionsLength = dependencyRegistryAssetNameAndVersions
                 .length;
-        // @dev length is 3 (style, tokenData, import map) + number of external asset dependencies
+        // @dev length is 4 (style, tokenData, import map, IPFS gateway fallback) + number of
+        // external asset dependencies
         HTMLTag[] memory headTags = new HTMLTag[](
-            3 + dependencyRegistryAssetNamesAndVersionsLength
+            4 + dependencyRegistryAssetNamesAndVersionsLength
         );
         // @dev The default style reset is omitted for raw HTML documents, which supply
         // their own document-level styling. This matches Art Blocks' hosted generator.
@@ -1008,6 +1026,12 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             headTags[2].tagClose = bytes("</script>");
         }
 
+        // @dev When the core contract sets a preferred IPFS gateway, the IPFS gateway fallback
+        // script follows the token data and import map (an empty tag emits nothing).
+        if (_getHasPreferredIPFSGateway(coreContract)) {
+            headTags[3].tagContent = IPFS_GATEWAY_FALLBACK_SCRIPT;
+        }
+
         for (
             uint256 i = 0;
             i < dependencyRegistryAssetNamesAndVersionsLength;
@@ -1021,7 +1045,7 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
             // populate head tags with dependency registry scripts
             _populateDependencyScriptHtmlTag(
                 dependencyRegistryAssetNameAndVersions[i],
-                headTags[3 + i]
+                headTags[4 + i]
             );
         }
 
