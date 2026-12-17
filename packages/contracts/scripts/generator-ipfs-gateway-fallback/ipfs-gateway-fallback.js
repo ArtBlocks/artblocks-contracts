@@ -4,10 +4,12 @@
   // contract's preferred IPFS gateway (tokenData.preferredIPFSGateway). A CID is a hash of the content, so the retry
   // asks for the same bytes.
   // It covers fetch (GET and HEAD) and img, audio and video elements, whether the page sets their src or they come
-  // from markup. It never retries a script or redirects import(): the core's gateway is a value the core's admin can
-  // change, so it must not become a source of code for a project that did not choose it. It leaves source elements
-  // alone: Chromium and WebKit do not try a source again, or a new one, while the media element waits after its
-  // sources failed. It uses the core's gateway only if that is an https URL.
+  // from markup. It never retries a script or redirects import(), since the core's gateway is a value the core's
+  // admin can change. Nothing checks a retried response against its CID, and the page decides what the bytes become:
+  // a page that runs fetched bytes as code (WebAssembly, a decoder worker, markup set with innerHTML) runs what the
+  // core's gateway returns. It leaves source elements alone: Chromium and WebKit do not try a source again, or a new
+  // one, while the media element waits after its sources failed. It uses the core's gateway only if that is an https
+  // URL.
   // Written without backslashes, single quotes or backticks so it can be a Solidity string constant.
   if (window.__abIpfsGatewayFallback) return;
   window.__abIpfsGatewayFallback = 1;
