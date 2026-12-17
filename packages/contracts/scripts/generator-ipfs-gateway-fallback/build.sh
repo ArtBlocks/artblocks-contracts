@@ -20,11 +20,12 @@ pragma solidity 0.8.22;
 // The IPFS gateway fallback script, as a script tag. GenArt721GeneratorV0 emits it right after a token's
 // token data when the token's core contract sets a preferred IPFS gateway.
 // A project script may hard-code an IPFS gateway that has since gone offline or restricted access. The script
-// wraps fetch and the src of img, audio, video, source and script elements: when a request for a content-addressed
-// URL (https://<host>/ipfs/<cid>... or https://<cid>.ipfs.<host>/...) fails, it requests the same path once more from
-// tokenData.preferredIPFSGateway. A CID is a hash of the content, so the retry returns the same bytes. Other URLs, and
-// requests that succeed, are untouched. Dynamic import() cannot be intercepted, so for a script that calls it, each
-// IPFS gateway it hard-codes is mapped onto the preferred gateway with an import map, while the document has none.
+// covers fetch (GET and HEAD) and img, audio and video elements, whether the page sets their src or they come from
+// markup: when a request for a content-addressed URL (https://<host>/ipfs/<cid>... or https://<cid>.ipfs.<host>/...)
+// fails, it requests the same path once more from tokenData.preferredIPFSGateway, if that is an https URL. A CID is a
+// hash of the content, so the retry asks for the same bytes. Other URLs, and requests that succeed, are untouched. It
+// never retries a script or redirects import(): the core's gateway is a value the core's admin can change, so it must
+// not become a source of code for a project.
 bytes constant IPFS_GATEWAY_FALLBACK_SCRIPT = '<script>$MIN</script>';
 SOL
 echo "wrote $OUT ($(printf %s "$MIN" | wc -c | tr -d ' ') bytes of script)"

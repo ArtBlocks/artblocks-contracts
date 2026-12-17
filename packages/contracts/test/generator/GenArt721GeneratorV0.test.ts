@@ -1299,6 +1299,15 @@ describe(`GenArt721GeneratorV0`, async function () {
         expect(body).to.not.include("<script");
         expect(body.startsWith("(()=>{")).to.be.true;
       });
+
+      it("falls back for data only: no script retry and no import map", async function () {
+        // the core's gateway is a value the core's admin can change, so it must not become a source of code
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include(
+          "HTMLScriptElement"
+        );
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include("importmap");
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include("MutationObserver");
+      });
     });
 
     describe("custom@na raw HTML injection", function () {

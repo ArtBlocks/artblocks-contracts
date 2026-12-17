@@ -4,55 +4,65 @@
 
 Some project scripts load assets from an IPFS gateway written into the script. Several of those gateways have since
 gone offline or now restrict access, so the projects' on-chain documents stop at p5's "Loading..." screen or render
-nothing. The content is still on IPFS. A CID is a hash of the content, so any gateway that serves it returns the same
-bytes.
+nothing. The content is still on IPFS. A CID is a hash of the content, so any gateway that serves it is asked for the
+same bytes.
 
 When a token's core contract is a flex contract that sets a preferred IPFS gateway, the generator now adds a small
 script after the token data. When a request for a content-addressed IPFS URL fails, the script requests the same path
-once more from that gateway. Every other document is unchanged.
+once more from that gateway, if that is an https URL. It does this for data only: `fetch` requests and `img`, `audio`
+and `video` elements. Every other document is unchanged.
 
 ## Affected projects
 
 On mainnet, 52 projects are on the 11 core contracts that set a preferred IPFS gateway. Their documents gain the script.
-For most of them nothing else changes, because their requests succeed. These 12, on the Bright Moments core
+For most of them nothing else changes, because their requests succeed. These 10, on the Bright Moments core
 `0x7c3ea2b7b3befa1115ab51c09f0c9f245c500b18`, render again:
 
-| Project                             | Hard-coded gateway        | Loads with                                     |
-| ----------------------------------- | ------------------------- | ---------------------------------------------- |
-| 人工アイ像                          | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Cenotaphs                           | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| CIVICS                              | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Inhabitants                         | `pinata.brightmoments.io` | `fetch`                                        |
-| Kogei Kats: Komedians N’ Katpanions | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Minnesang                           | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Neural Fad                          | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| paracosm                            | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Source                              | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage`                   |
-| Paperwork                           | `ipfs.io`                 | `fetch`                                        |
-| INFINITE \| 無限                    | `pinata.brightmoments.io` | `import()`, then ONNX models through `fetch`   |
-| Time after vessels                  | `pinata.brightmoments.io` | `import()`, then an ONNX model through `fetch` |
+| Project                             | Hard-coded gateway        | Loads with                   |
+| ----------------------------------- | ------------------------- | ---------------------------- |
+| 人工アイ像                          | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Cenotaphs                           | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| CIVICS                              | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Inhabitants                         | `pinata.brightmoments.io` | `fetch`                      |
+| Kogei Kats: Komedians N’ Katpanions | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Minnesang                           | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Neural Fad                          | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| paracosm                            | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Source                              | `pinata.brightmoments.io` | `fetch`, then p5 `loadImage` |
+| Paperwork                           | `ipfs.io`                 | `fetch`                      |
 
 The core's preferred gateway, `https://ipfs.brightmoments.io/ipfs`, serves all of their content. The hard-coded
 gateway returns 401 (`pinata.brightmoments.io`) or 403 (`ipfs.io`).
 
 Not fixed by this change:
 
+- **INFINITE | 無限** and **Time after vessels** (same core): they load onnxruntime with `import()` from
+  `pinata.brightmoments.io`. That is code, which the fallback does not load from the core's gateway (see
+  [Data only](#data-only)).
 - **Totem: Symbols of Change** (same core): its flex asset is a full URL on another restricted gateway, and the core's
   gateway does not serve that content.
 - **Hypertype** (`0xbb5471c292065d3b01b2e81e299267221ae9a250`): the core's own preferred gateway,
   `0prod.infura-ipfs.io`, no longer resolves. The core's admin can set a working one with `updateIPFSGateway`.
-- **Whispers of Knowledge** (`0x9f79e46a309f804aa4b7b53a1f72c69137427794`): its core sets no preferred gateway.
+- **Whispers of Knowledge** (`0x9f79e46a309f804aa4b7b53a1f72c69137427794`): its core sets no preferred IPFS gateway.
 - **Generative Couture** (`0x32d4be5ee74376e08038d652d4dc26e62c67f436`): it loads code from the artist's website,
   not from IPFS.
 
-The content of the first three is still pinned on IPFS.
+The content of the first four is still pinned on IPFS.
+
+## Data only
+
+The core's preferred IPFS gateway is a value the core's admin can change at any time, including for projects whose
+scripts are locked. Nothing in the document checks a response against its CID. If the script loaded code from that
+gateway, the gateway's operator could run code in documents of projects that never chose it. So the script never
+retries a `script` element and never redirects `import()`. A response from the core's gateway can only stand in for
+data the project asked for, after the project's own request failed.
 
 ## Change
 
 - **`IpfsGatewayFallbackScript.sol`**: the script, as a file-level constant. It is generated by
   `scripts/generator-ipfs-gateway-fallback/build.sh` from `ipfs-gateway-fallback.js`. The build refuses a minified
   script with a backslash, a single quote, a backtick, `</` or a newline, so the constant is a plain Solidity string and
-  cannot close its own tag. It is 2,703 bytes.
+  cannot close its own tag. It is 2,554 bytes.
 - **`GenArt721GeneratorV0`**: `_getTokenData` reads the core's preferred IPFS gateway once and records whether it is
   set. `_pushHead` emits the script after the token data script and any import map when it is.
 - **`GenArt721GeneratorV0ScriptyReferenceMock`** emits the same script in the same place, so the differential suite
@@ -60,40 +70,52 @@ The content of the first three is still pinned on IPFS.
 
 The script:
 
-- touches only URLs of the form `https://<host>/ipfs/<cid>...` or `https://<cid>.ipfs.<host>/...`;
-- wraps `fetch`, and the `src` of `img`, `audio`, `video`, `source` and `script` elements (including through
-  `setAttribute` and `new Audio(url)`). On a network error, a non-OK response or an `error` event, it retries once at
-  the core's gateway. It suppresses the first `error` event so the project's own handler only sees the final outcome.
-- handles dynamic `import()`, which a page cannot intercept, differently: before a script that calls `import(` runs,
-  it maps each IPFS gateway the script hard-codes onto the core's gateway with an import map. That is a redirect rather
-  than a retry, and is only added while the document has no import map.
+- touches only URLs of the form `https://<host>/ipfs/<cid>...` or `https://<cid>.ipfs.<host>/...`, and uses the core's
+  gateway only if it is an https URL;
+- wraps `fetch` for `GET` and `HEAD`. On a network error or a non-OK status, it repeats the request at the core's
+  gateway with the same settings (a `Request`'s headers, mode, credentials and signal included). An opaque (`no-cors`)
+  response is a success the page cannot read, so it is returned as is. An aborted request is not repeated, and an
+  abort during the repeat rejects with `AbortError`. If the repeat fails too, the caller gets the original response or
+  error;
+- wraps the `src` of `img`, `audio` and `video` elements, including through `setAttribute` and `new Audio(url)`. When
+  the element reports an error for the URL the page set, it suppresses that event and sets the same path on the core's
+  gateway, so the project's own handler only sees the final outcome. A successful load (`load`, or `loadedmetadata`
+  for media) or a new `src` ends the watch, so later errors reach the page. A media element that was playing is played
+  again after the retry;
+- covers `img`, `audio` and `video` elements created from markup, which load without the `src` setter: a capturing
+  `error` listener on `window` retries them once per URL, and audio and video only while nothing has loaded;
+- leaves `source` elements alone: Chromium and WebKit do not try a source again, or a new one, once the media
+  element's source selection has failed. No mainnet project script uses `source` elements;
 - runs once per document, even if a document contains it twice.
 
-No ABI or storage layout change. The runtime grows from 18,061 to 20,874 bytes.
+No ABI or storage layout change. The runtime grows from 18,061 to 20,725 bytes.
 
 ## Verification
 
 - **Unit tests:** the script appears once, immediately after the token data, when a flex core sets a preferred IPFS
   gateway, and in `getTokenHtmlBase64EncodedDataUri` too. It does not appear when a flex core sets no gateway, or for a
-  core that is not flex. The constant contains no `</` before its closing tag.
+  core that is not flex. The constant contains no `</` before its closing tag, and nothing that loads code (no script
+  element handling, import map or `MutationObserver`).
 - **Differential suite:** unchanged and passing, with the reference emitting the same script.
-- **Mainnet fork** (block 26,646,595), the new implementation swapped into the generator proxy, the first token of all
+- **Browser scenarios** (Chromium, Firefox and WebKit, against two local gateways, one refusing a CID):
+  - fallback: `img`, `audio` `src`, markup `img` and `audio`, and `fetch` load from the core's gateway; a final failure
+    reaches the page once; a gateway that is not https is not used;
+  - an element reused after a success keeps its new `src`, and its later error reaches the page;
+  - a `no-cors` success is returned without a retry; a retried `Request` keeps its headers; a `POST` is not retried;
+    when both gateways fail, `fetch` returns the original status; an abort during the retry rejects with `AbortError`;
+  - a failing `source`, `script` or `import()` is not retried, and no import map is added.
+- **Mainnet fork** (block 26,651,813), the new implementation swapped into the generator proxy, the first token of all
   957 projects rendered with both implementations:
   - 905 documents are byte-identical;
   - 52 differ only by the script, inserted right after the token data;
   - those 52 are exactly the projects whose core sets a preferred IPFS gateway.
-- **Gas:** about 20,000 to 40,000 more for a document with the script (CIVICS 3,410,872 to 3,442,556; Raga.fm
-  7,445,025 to 7,484,630), and about 263 more for one without it.
-- **Browsers:** the 16 projects listed above and 12 working projects, 10 of them with IPFS assets, were rendered in
-  Chromium, Firefox and WebKit, from the documents the fork returned before and after:
-
-  - the 12 projects in the first table load every asset and draw in all three browsers;
-  - the 4 in the second list are unchanged;
-  - the working projects load the same assets and draw as before.
-
-  The two ONNX projects download models of about 95 MB and take one to two minutes to draw. Raga.fm, a working project,
-  loads its samples from Pinata's public gateway, which rate-limits; the script does not touch those requests, since
-  that gateway is also its core's.
+- **Gas:** about 19,000 to 38,000 more for a document with the script (CIVICS 3,410,872 to 3,440,870; Raga.fm
+  7,445,025 to 7,482,550; Marfa: Outtakes 400,175 to 419,674), and about 263 more for one without it (Fidenza,
+  Chromie Squiggle).
+- **Browsers:** the documents the fork returned for the 17 broken projects and 12 working ones, in Chromium. The
+  10 projects in the first table load every IPFS asset and draw; the other broken projects are unchanged; working
+  projects load the same assets and draw as before. The same script in the off-chain generator's documents for those
+  projects draws them identically, and the 10 also draw in Firefox and WebKit.
 
 ## Rollout
 
