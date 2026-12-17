@@ -3,6 +3,8 @@ import { ethers } from "hardhat";
 import { Contract } from "ethers";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import zlib from "zlib";
+import fs from "fs";
+import path from "path";
 import { expectRevert } from "@openzeppelin/test-helpers";
 
 import {
@@ -1161,6 +1163,150 @@ describe(`GenArt721GeneratorV0`, async function () {
         expect(tokenHtml3).to.include(
           '"externalAssetDependencies":[{"dependency_type":"ONCHAIN","cid":"","data":"#web3call#eyJjR0Z5WVcweCI6IlhVaGhibVJzWlNCVWFHbHpJSHRiTENjaVFDTWtRQ01sUUNNa0pTTWxKQ1U9In0="}]'
         );
+      });
+    });
+
+    describe("IPFS gateway fallback", function () {
+      // @dev the script tag the generator emits, read from the generated constant
+      const IPFS_GATEWAY_FALLBACK_SCRIPT = /'(<script>.*<\/script>)';/.exec(
+        fs.readFileSync(
+          path.join(
+            __dirname,
+            "../../contracts/generator/IpfsGatewayFallbackScript.sol"
+          ),
+          "utf8"
+        )
+      )![1];
+
+      // deploys `coreName`, mints token 0 of a project whose script hard-codes an IPFS gateway,
+      // and returns the token's html (and its base64 data URI, decoded)
+      async function getHtml(
+        config: GenArt721GeneratorV0TestConfig,
+        coreName: string,
+        preferredIpfsGateway: string | null
+      ) {
+        const { genArt721Core, minterFilter } =
+          await deployCoreWithMinterFilter(config, coreName, "MinterFilterV1");
+        const minter = (await deployAndGet(config, "MinterSetPriceV2", [
+          genArt721Core.address,
+          minterFilter.address,
+        ])) as MinterSetPriceV2;
+        await minterFilter
+          .connect(config.accounts.deployer)
+          .addApprovedMinter(minter.address);
+        const projectId = await genArt721Core.nextProjectId();
+        await genArt721Core
+          .connect(config.accounts.deployer)
+          .addProject("name", config.accounts.artist.address);
+        await genArt721Core
+          .connect(config.accounts.artist)
+          .addProjectScriptCompressed(
+            projectId,
+            await genArt721Core.getCompressed(
+              'fetch("https://gateway.example/ipfs/QmXWXHGkxYFjJF5AuPiVB91VXK31LnoPN9EXKgiWFUvfT6/a.png");'
+            )
+          );
+        await genArt721Core
+          .connect(config.accounts.artist)
+          .updateProjectScriptType(projectId, p5NameAndVersionBytes);
+        await minterFilter
+          .connect(config.accounts.artist)
+          .setMinterForProject(projectId, minter.address);
+        await minter
+          .connect(config.accounts.artist)
+          .updatePricePerTokenInWei(projectId, 0);
+        await minter.connect(config.accounts.artist).purchase(projectId);
+        await config.coreRegistry
+          ?.connect(config.accounts.deployer)
+          .registerContract(
+            genArt721Core.address,
+            ethers.utils.formatBytes32String("DUMMY_VERSION"),
+            ethers.utils.formatBytes32String("DUMMY_TYPE")
+          );
+        if (preferredIpfsGateway !== null) {
+          await genArt721Core.updateIPFSGateway(preferredIpfsGateway);
+        }
+        const tokenId = projectId.mul(ONE_MILLION);
+        const html: string = await config.genArt721Generator.getTokenHtml(
+          genArt721Core.address,
+          tokenId
+        );
+        const dataUri: string =
+          await config.genArt721Generator.getTokenHtmlBase64EncodedDataUri(
+            genArt721Core.address,
+            tokenId
+          );
+        return {
+          html,
+          dataUriHtml: Buffer.from(
+            dataUri.replace("data:text/html;base64,", ""),
+            "base64"
+          ).toString("utf8"),
+        };
+      }
+
+      it("emits the script once, right after the token data, when the core sets a preferred IPFS gateway", async function () {
+        const config = await loadFixture(_beforeEach);
+        const { html, dataUriHtml } = await getHtml(
+          config,
+          "GenArt721CoreV3_Engine_Flex",
+          "https://ipfs.io/ipfs/"
+        );
+        expect(html.split(IPFS_GATEWAY_FALLBACK_SCRIPT).length - 1).to.equal(1);
+        // immediately after the token data script, before any dependency or project script
+        const tokenDataEnd =
+          html.indexOf(`${REVIVER_SCRIPT};</script>`) +
+          `${REVIVER_SCRIPT};</script>`.length;
+        expect(html.indexOf(IPFS_GATEWAY_FALLBACK_SCRIPT)).to.equal(
+          tokenDataEnd
+        );
+        expect(html.indexOf(IPFS_GATEWAY_FALLBACK_SCRIPT)).to.be.lessThan(
+          html.indexOf("gateway.example")
+        );
+        // it reads the gateway from the token data
+        expect(html).to.include(
+          '"preferredIPFSGateway":"https://ipfs.io/ipfs/"'
+        );
+        // the base64 data URI is the same document
+        expect(dataUriHtml).to.equal(html);
+      });
+
+      it("does not emit the script when a flex core sets no preferred IPFS gateway", async function () {
+        const config = await loadFixture(_beforeEach);
+        const { html } = await getHtml(
+          config,
+          "GenArt721CoreV3_Engine_Flex",
+          ""
+        );
+        expect(html).to.include('"preferredIPFSGateway":""');
+        expect(html).to.not.include(IPFS_GATEWAY_FALLBACK_SCRIPT);
+      });
+
+      it("does not emit the script for a core that is not flex", async function () {
+        const config = await loadFixture(_beforeEach);
+        const { html } = await getHtml(config, "GenArt721CoreV3_Engine", null);
+        expect(html).to.not.include("preferredIPFSGateway");
+        expect(html).to.not.include(IPFS_GATEWAY_FALLBACK_SCRIPT);
+      });
+
+      it("is a single script that cannot close early", async function () {
+        // the only "</" is the tag's own close, so the script cannot end its tag early
+        const body = IPFS_GATEWAY_FALLBACK_SCRIPT.slice(
+          "<script>".length,
+          -"</script>".length
+        );
+        expect(body).to.not.include("</");
+        expect(body).to.not.include("<script");
+        expect(body.startsWith("(()=>{")).to.be.true;
+      });
+
+      it("falls back for data only: no script retry and no import map", async function () {
+        // the core's gateway is a value the core's admin can change, so it must not become a source of code
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include(
+          "HTMLScriptElement"
+        );
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include("importmap");
+        expect(IPFS_GATEWAY_FALLBACK_SCRIPT).to.not.include("MutationObserver");
       });
     });
 
