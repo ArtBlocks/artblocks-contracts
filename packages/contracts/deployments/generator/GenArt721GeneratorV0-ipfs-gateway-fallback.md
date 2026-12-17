@@ -101,6 +101,7 @@ No ABI or storage layout change. The runtime grows from 18,061 to 20,725 bytes.
   - fallback: `img`, `audio` `src`, markup `img` and `audio`, and `fetch` load from the core's gateway; a final failure
     reaches the page once; a gateway that is not https is not used;
   - an element reused after a success keeps its new `src`, and its later error reaches the page;
+  - audio that was playing, or set to autoplay, plays after the retry (`paused` is still false when the error fires);
   - a `no-cors` success is returned without a retry; a retried `Request` keeps its headers; a `POST` is not retried;
     when both gateways fail, `fetch` returns the original status; an abort during the retry rejects with `AbortError`;
   - a failing `source`, `script` or `import()` is not retried, and no import map is added.
