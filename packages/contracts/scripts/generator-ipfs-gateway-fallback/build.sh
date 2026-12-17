@@ -24,8 +24,10 @@ pragma solidity 0.8.22;
 // markup: when a request for a content-addressed URL (https://<host>/ipfs/<cid>... or https://<cid>.ipfs.<host>/...)
 // fails, it requests the same path once more from tokenData.preferredIPFSGateway, if that is an https URL. A CID is a
 // hash of the content, so the retry asks for the same bytes. Other URLs, and requests that succeed, are untouched. It
-// never retries a script or redirects import(): the core's gateway is a value the core's admin can change, so it must
-// not become a source of code for a project.
+// never retries a script or redirects import(), since the core's gateway is a value the core's admin can change.
+// Nothing checks a retried response against its CID, and the page decides what the bytes become: a page that runs
+// fetched bytes as code (WebAssembly, a decoder worker, markup set with innerHTML) runs what the core's gateway
+// returns.
 bytes constant IPFS_GATEWAY_FALLBACK_SCRIPT = '<script>$MIN</script>';
 SOL
 echo "wrote $OUT ($(printf %s "$MIN" | wc -c | tr -d ' ') bytes of script)"
