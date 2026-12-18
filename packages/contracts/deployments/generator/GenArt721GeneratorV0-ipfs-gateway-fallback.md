@@ -9,8 +9,8 @@ same bytes.
 
 When a token's core contract is a flex contract that sets a preferred IPFS gateway, the generator now adds a small
 script after the token data. When a request for a content-addressed IPFS URL fails, the script requests the same path
-once more from that gateway, if that is an https URL. It does this for data only: `fetch` requests and `img`, `audio`
-and `video` elements. Every other document is unchanged.
+once more from that gateway, if that is an https URL. It does this for `fetch` requests and `img`, `audio` and `video`
+elements, never for scripts or `import()`. Every other document is unchanged.
 
 ## Affected projects
 
@@ -38,7 +38,7 @@ Not fixed by this change:
 
 - **INFINITE | 無限** and **Time after vessels** (same core): they load onnxruntime with `import()` from
   `pinata.brightmoments.io`. That is code, which the fallback does not load from the core's gateway (see
-  [Data only](#data-only)).
+  [Trust in the core's gateway](#trust-in-the-cores-gateway)).
 - **Totem: Symbols of Change** (same core): its flex asset is a full URL on another restricted gateway, and the core's
   gateway does not serve that content.
 - **Hypertype** (`0xbb5471c292065d3b01b2e81e299267221ae9a250`): the core's own preferred gateway,
@@ -49,27 +49,43 @@ Not fixed by this change:
 
 The content of the first four is still pinned on IPFS.
 
-## Data only
+## Trust in the core's gateway
 
 The core's preferred IPFS gateway is a value the core's admin can change at any time, including for projects whose
-scripts are locked. Nothing in the document checks a response against its CID. If the script loaded code from that
-gateway, the gateway's operator could run code in documents of projects that never chose it. So the script never
-retries a `script` element and never redirects `import()`. A response from the core's gateway only stands in for a
-`fetch`, image or media request the project made, after the project's own request failed.
+scripts are locked. Nothing in the document checks a response against its CID. So the script never retries a `script`
+element and never redirects `import()`: the gateway's operator cannot use it to replace a project's scripts.
 
-The core's gateway is still trusted with those bytes, as the hard-coded gateway was, and a project that runs fetched
-bytes as code would run what the core's gateway returns. Among the 52 projects:
+It does retry `fetch`, and the page decides what the bytes become. A page that runs fetched bytes as code runs what the
+core's gateway returns. Common loaders do this: WebAssembly loaders built with Emscripten (onnxruntime-web, the
+TensorFlow.js WebAssembly backend), three.js decoder workers (`DRACOLoader`, `KTX2Loader`), and fetched SVG or HTML
+set with `innerHTML`. The project's own request has to fail first. Images, audio and video only reach decoders, but the
+core's gateway can still change what they show.
 
-- Raga.fm and Neural Prometheus fetch libraries and run them, and both fetch them from the core's preferred gateway
-  first. The fallback gives no new host a way to run code in them.
-- INFINITE | 無限 and Time after vessels would fetch onnxruntime's WebAssembly, but only after the `import()` of
-  onnxruntime from the same host has succeeded. The fallback does not touch that `import()`.
+None of today's 52 projects runs fetched bytes from a host it did not choose:
+
+- Raga.fm, Neural Prometheus, Cry Me A... and Hypertype load code from `tokenData.preferredIPFSGateway` themselves.
+- INFINITE | 無限 and Time after vessels would fetch onnxruntime's WebAssembly only after an `import()` of onnxruntime
+  from the same host has succeeded. The fallback does not touch that `import()`.
+- Overture loads its Unity build from a host that is not an IPFS gateway, which the fallback does not touch.
 - Spongenuity's Portrait Lab would put a fetched SVG into the page, but its own library no longer loads (403), so it
   stops before that.
+- The other projects' code and markup sinks (`eval`, `innerHTML`, blob workers, script elements) take only strings the
+  project builds itself or URLs the fallback does not touch.
+
+That list covers today's mainnet projects. Every later project on a flex core that sets a preferred IPFS gateway gets
+the script too, on any chain, so this is a standing trust in the operator of that gateway.
 
 Checking each response against its CID would remove this trust. The Bright Moments gateway serves the CAR responses
 that would need, but verifying them in the document means parsing CAR, dag-pb and UnixFS data, which would make the
 script much larger, and the runtime is already 20,725 of the 24,576 bytes a contract can have.
+
+### Known issue, not changed here
+
+The generator writes a flex core's strings into the token data unescaped: the preferred IPFS and Arweave gateways and
+the external asset dependencies' CIDs go into the template literal passed to `JSON.parse`. A core's admin can
+therefore already add script to every token document of a flex core with `updateIPFSGateway`. This predates the
+upgrade, which does not change it. The new trust the upgrade adds goes to the operator of the gateway host, who may not
+be the core's admin.
 
 ## Change
 
@@ -108,8 +124,8 @@ No ABI or storage layout change. The runtime grows from 18,061 to 20,725 bytes.
 
 - **Unit tests:** the script appears once, immediately after the token data, when a flex core sets a preferred IPFS
   gateway, and in `getTokenHtmlBase64EncodedDataUri` too. It does not appear when a flex core sets no gateway, or for a
-  core that is not flex. The constant contains no `</` before its closing tag, and nothing that loads code (no script
-  element handling, import map or `MutationObserver`).
+  core that is not flex. The constant contains no `</` before its closing tag, and no script element handling, import
+  map or `MutationObserver`.
 - **Differential suite:** unchanged and passing, with the reference emitting the same script.
 - **Browser scenarios** (Chromium, Firefox and WebKit, against two local gateways, one refusing a CID):
   - fallback: `img`, `audio` `src`, markup `img` and `audio`, and `fetch` load from the core's gateway; a final failure
