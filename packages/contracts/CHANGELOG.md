@@ -1,5 +1,19 @@
 # @artblocks/contracts
 
+## 1.8.0
+
+### Minor Changes
+
+- 66997f0: `GenArt721GeneratorV0` inlines a project's ES module dependency from ABX FS. When a dependency has `loadAsModule` set and an ABX FS file, the generator writes the file's gzip bytes inert in the head (`<script type="application/gzip" data-module="<name>">`) in place of the import map that pointed at the dependency's CDN, and adds a small loader after the gunzip script. The loader inflates the module with the page's `gunzipSync`, maps the module's name to it as a `data:text/javascript;base64,` URI in an import map, and does so before the parser reaches the project's module script, which is unchanged. A module dependency without an ABX FS file keeps its CDN import map, and every other token's document is byte-identical.
+
+  `getDependencyScript` returns any dependency's ABX FS file, including a module's. `getOnChainStatus` reports a project's ES module dependency as fully on chain once it has an ABX FS file; an ES module used as a flex dependency registry asset is still loaded from its CDN and reported as off chain. No ABI or storage layout change.
+
+### Patch Changes
+
+- 2a9f5c8: `GenArt721GeneratorV0` adds an IPFS gateway fallback script to a token's document when the token's core contract is a flex contract that sets a preferred IPFS gateway. The script follows the token data. When a request for a content-addressed IPFS URL fails (a `fetch` GET or HEAD, or an `img`, `audio` or `video` element, whether the page sets its `src` or it comes from markup), it requests the same path once more from the core's preferred gateway, if that is an https URL; a CID is a hash of the content, so the retry asks for the same bytes. It never retries a script or redirects `import()`, because the core's gateway is a value the core's admin can change. Nothing checks a retried response against its CID, so a page that runs fetched bytes as code runs what that gateway returns. Project scripts that hard-code a gateway that has since gone offline or restricted access render again when they load data from it. Documents for tokens whose core sets no preferred IPFS gateway are unchanged. The script is generated from `scripts/generator-ipfs-gateway-fallback/ipfs-gateway-fallback.js` into `contracts/generator/IpfsGatewayFallbackScript.sol`, and `GenArt721GeneratorV0ScriptyReferenceMock` emits it too. No ABI or storage layout change.
+- 3548f5f: `GenArt721GeneratorV0.getOnChainStatus` reports `custom@na` and `js-legacy@na` projects as fully on chain, as it already does for `js@na` and `svg@na`. These script types load no library, but the function treated them as unregistered libraries and reported them off chain. Token documents are unchanged. No ABI or storage layout change.
+- 4ea78fa: `GenArt721GeneratorV0` writes each token's token data once. Before, it built the JSON with `JsonStatic`, base64-encoded flex `ONCHAIN` data and web3call parameters with OpenZeppelin's `Base64`, and copied the result into the document, holding a large value about a dozen times in memory. Now the token data is literal text plus its large values (flex `ONCHAIN` data and web3call parameters), which are base64-encoded straight into the document as it is written, with `InPlaceDocument.encodeBase64`. Output is byte-identical. Rendering gas drops for every token, most for tokens with large flex `ONCHAIN` data or web3call parameters (Portraits I: 895.6M to 126.8M). No ABI or storage layout change. Adds the test-only `MockWeb3CallTokenParams`.
+
 ## 1.7.0
 
 ### Minor Changes
