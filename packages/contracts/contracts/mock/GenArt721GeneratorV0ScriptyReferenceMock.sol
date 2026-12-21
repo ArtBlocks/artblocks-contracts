@@ -290,6 +290,7 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
      * @return injectsDecentralizedStorageNetworkAssets Whether the project injects decentralized storage network assets.
      * @return hasOffChainFlexDepRegDependencies True if the project uses flex assets of type ART_BLOCKS_DEPENDENCY_REGISTRY
      * that are not fully on-chain; false otherwise.
+     * @return offChainContent Off-chain content recorded for the project in the dependency registry.
      */
     function getOnChainStatus(
         address coreContract,
@@ -300,7 +301,8 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
         returns (
             bool dependencyFullyOnChain,
             bool injectsDecentralizedStorageNetworkAssets,
-            bool hasOffChainFlexDepRegDependencies
+            bool hasOffChainFlexDepRegDependencies,
+            uint8 offChainContent
         )
     {
         // get dependency name and version
@@ -361,6 +363,12 @@ contract GenArt721GeneratorV0ScriptyReferenceMock is
                 }
             }
         }
+
+        // content the project loads from off chain beyond the above, as recorded in the registry
+        offChainContent = dependencyRegistry.getProjectOffChainContent(
+            coreContract,
+            projectId
+        );
 
         // @dev all return values previously populated or remain at initial values of false
     }

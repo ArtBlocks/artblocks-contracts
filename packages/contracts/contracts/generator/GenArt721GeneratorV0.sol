@@ -386,6 +386,11 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
      * @return injectsDecentralizedStorageNetworkAssets Whether the project injects decentralized storage network assets.
      * @return hasOffChainFlexDepRegDependencies True if the project uses flex assets of type ART_BLOCKS_DEPENDENCY_REGISTRY
      * that are not fully on-chain; false otherwise.
+     * @return offChainContent Content the project loads from off chain when its token renders,
+     * beyond its dependency and Flex assets, which this contract cannot see in its script: a
+     * bitmask recorded in the dependency registry after reviewing a rendered token (1: IPFS or
+     * Arweave content not declared as Flex assets, 2: other web hosts, 4: live data, by design).
+     * Zero when none is recorded. See IDependencyRegistryV0.getProjectOffChainContent.
      */
     function getOnChainStatus(
         address coreContract,
@@ -396,7 +401,8 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
         returns (
             bool dependencyFullyOnChain,
             bool injectsDecentralizedStorageNetworkAssets,
-            bool hasOffChainFlexDepRegDependencies
+            bool hasOffChainFlexDepRegDependencies,
+            uint8 offChainContent
         )
     {
         // get dependency name and version
@@ -457,6 +463,12 @@ contract GenArt721GeneratorV0 is Initializable, IGenArt721GeneratorV0 {
                 }
             }
         }
+
+        // content the project loads from off chain beyond the above, as recorded in the registry
+        offChainContent = dependencyRegistry.getProjectOffChainContent(
+            coreContract,
+            projectId
+        );
 
         // @dev all return values previously populated or remain at initial values of false
     }

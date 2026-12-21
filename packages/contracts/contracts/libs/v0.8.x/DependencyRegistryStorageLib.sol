@@ -103,6 +103,13 @@ library DependencyRegistryStorageLib {
         EnumerableSet.AddressSet supportedCoreContractsOverride;
         // address of the UniversalBytecodeStorageReader contract
         IUniversalBytecodeStorageReader universalReader;
+        // @dev fields below are appended, and safe to append because Storage is the only thing
+        // stored at its diamond storage position.
+        // Content each project loads from off chain when its token renders, beyond its
+        // dependency and Flex assets, as found by reviewing a rendered token: a bitmask of the
+        // flags documented on IDependencyRegistryV0.getProjectOffChainContent. Zero when none is
+        // recorded. The first key is the core contract address, the second the project ID.
+        mapping(address coreContractAddress => mapping(uint256 projectId => uint8 offChainContent)) projectOffChainContent;
     }
 
     /**

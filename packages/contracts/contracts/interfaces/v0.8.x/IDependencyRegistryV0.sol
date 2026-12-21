@@ -109,6 +109,12 @@ interface IDependencyRegistryV0 {
         bytes32 abxfsFileCid
     );
 
+    event ProjectOffChainContentUpdated(
+        address indexed coreContractAddress,
+        uint256 indexed projectId,
+        uint8 offChainContent
+    );
+
     /**
      * @notice Enum representing the canvas tag requirements for a dependency.
      * @dev Conveys whether generated HTML must include a canvas tag, and where.
@@ -265,6 +271,25 @@ interface IDependencyRegistryV0 {
         address contractAddress,
         uint256 projectId
     ) external view returns (string memory);
+
+    /**
+     * @notice Returns the content project `projectId` on core contract `contractAddress` loads
+     * from off chain when its token renders, beyond what its dependency and Flex assets declare,
+     * as recorded by the registry's admin after reviewing a rendered token. Zero means none is
+     * recorded, which is the case for every project that has not been found to load any.
+     * @dev A bitmask:
+     * - 1: IPFS or Arweave content the project does not declare as Flex assets, typically
+     *   through a gateway written into its script.
+     * - 2: content from other web hosts, such as a CDN or the artist's own server.
+     * - 4: live data, such as blockchain state or an API, read by design.
+     * @param contractAddress Core contract address.
+     * @param projectId Project to return off-chain content for.
+     * @return offChainContent Bitmask of the flags above.
+     */
+    function getProjectOffChainContent(
+        address contractAddress,
+        uint256 projectId
+    ) external view returns (uint8 offChainContent);
 
     /**
      * @notice Returns whether the given contract address is a supported core contract.
