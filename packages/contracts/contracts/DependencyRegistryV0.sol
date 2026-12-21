@@ -60,6 +60,8 @@ contract DependencyRegistryV0 is
     // @dev Size of the ABX FS file ranges `getDependencyScript` serves. A multiple of three, so
     // the base64 encodings of consecutive slices concatenate into the encoding of the whole file.
     uint256 constant ABXFS_SCRIPT_SLICE_BYTES = 24_576; // 3 * 8192
+    // @dev Every flag a project's off-chain content may carry (see getProjectOffChainContent).
+    uint8 constant OFF_CHAIN_CONTENT_FLAGS = 7;
 
     function _onlyNonZeroAddress(address address_) internal pure {
         require(address_ != address(0), "Must input non-zero address");
@@ -792,6 +794,41 @@ contract DependencyRegistryV0 is
     }
 
     /**
+     * @notice Records the content project `projectId` on core contract `contractAddress` loads
+     * from off chain when its token renders, beyond what its dependency and Flex assets declare,
+     * as found by reviewing a rendered token. Zero clears the record.
+     * @param contractAddress Core contract address.
+     * @param projectId Project to record off-chain content for.
+     * @param offChainContent Bitmask of off-chain content flags (see getProjectOffChainContent).
+     * @dev Setting a non-zero value requires a supported core contract; clearing does not, so a
+     * record can be removed after its core stops being supported.
+     */
+    function updateProjectOffChainContent(
+        address contractAddress,
+        uint256 projectId,
+        uint8 offChainContent
+    ) external {
+        _onlyAdminACL(this.updateProjectOffChainContent.selector);
+        require(
+            offChainContent & ~OFF_CHAIN_CONTENT_FLAGS == 0,
+            "Unknown off-chain content flag"
+        );
+        if (offChainContent != 0) {
+            _onlySupportedCoreContract(contractAddress);
+        }
+
+        DependencyRegistryStorageLib.s().projectOffChainContent[
+            contractAddress
+        ][projectId] = offChainContent;
+
+        emit ProjectOffChainContentUpdated(
+            contractAddress,
+            projectId,
+            offChainContent
+        );
+    }
+
+    /**
      * @notice Returns an array of strings representing all registered dependencies in the contract.
      * Each string is a combination of the dependency's name and version
      * @dev This function is designed to be called outside of block execution where there is no gas limit,
@@ -1318,6 +1355,19 @@ contract DependencyRegistryV0 is
                 "Contract does not implement projectScriptDetails and has no override set."
             );
         }
+    }
+
+    /**
+     * @inheritdoc IDependencyRegistryV0
+     */
+    function getProjectOffChainContent(
+        address contractAddress,
+        uint256 projectId
+    ) external view returns (uint8) {
+        return
+            DependencyRegistryStorageLib.s().projectOffChainContent[
+                contractAddress
+            ][projectId];
     }
 
     /**

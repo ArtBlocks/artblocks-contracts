@@ -2628,6 +2628,53 @@ describe(`GenArt721GeneratorV0`, async function () {
       expect(onChainStatus.injectsDecentralizedStorageNetworkAssets).to.be
         .false;
       expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.false;
+      expect(onChainStatus.offChainContent).to.eq(0);
+    });
+
+    it("returns the off-chain content recorded for the project in the registry", async function () {
+      const config = await loadFixture(_beforeEach);
+
+      const { genArt721Core: genArt721CoreV3 } =
+        await deployCoreWithMinterFilter(
+          config,
+          "GenArt721CoreV3",
+          "MinterFilterV1"
+        );
+
+      const projectId = await genArt721CoreV3.nextProjectId();
+      await genArt721CoreV3
+        .connect(config.accounts.deployer)
+        .addProject("name", config.accounts.artist.address);
+      await genArt721CoreV3
+        .connect(config.accounts.artist)
+        .updateProjectScriptType(projectId, p5NameAndVersionBytes);
+      await config.coreRegistry
+        ?.connect(config.accounts.deployer)
+        .registerContract(
+          genArt721CoreV3.address,
+          ethers.utils.formatBytes32String("DUMMY_VERSION"),
+          ethers.utils.formatBytes32String("DUMMY_TYPE")
+        );
+
+      for (const value of [1, 2, 4, 5, 0]) {
+        await config.dependencyRegistry
+          .connect(config.accounts.deployer)
+          .updateProjectOffChainContent(
+            genArt721CoreV3.address,
+            projectId,
+            value
+          );
+        const onChainStatus = await config.genArt721Generator.getOnChainStatus(
+          genArt721CoreV3.address,
+          projectId
+        );
+        // the other fields describe the dependency and Flex assets, and do not change
+        expect(onChainStatus.dependencyFullyOnChain).to.be.true;
+        expect(onChainStatus.injectsDecentralizedStorageNetworkAssets).to.be
+          .false;
+        expect(onChainStatus.hasOffChainFlexDepRegDependencies).to.be.false;
+        expect(onChainStatus.offChainContent).to.eq(value);
+      }
     });
 
     it("returns true for the script types that load no library", async function () {

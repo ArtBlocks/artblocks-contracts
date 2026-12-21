@@ -2576,6 +2576,128 @@ describe(`DependencyRegistryV0`, async function () {
         expect(storedDependencyType).to.eq("");
       });
     });
+    describe("updateProjectOffChainContent", function () {
+      const registerCore = async (config: any) =>
+        config.coreRegistry
+          ?.connect(config.accounts.deployer)
+          .registerContract(
+            config.genArt721Core.address,
+            ethers.utils.formatBytes32String("DUMMY_VERSION"),
+            ethers.utils.formatBytes32String("DUMMY_TYPE")
+          );
+      it("does not allow non-admins to record off-chain content", async function () {
+        const config = this.config;
+        await registerCore(config);
+        await expectRevert(
+          config.dependencyRegistry
+            .connect(config.accounts.user)
+            .updateProjectOffChainContent(config.genArt721Core.address, 0, 1),
+          ONLY_ADMIN_ACL_ERROR
+        );
+      });
+      it("does not allow recording off-chain content on an unsupported core contract", async function () {
+        const config = this.config;
+        await expectRevert(
+          config.dependencyRegistry
+            .connect(config.accounts.deployer)
+            .updateProjectOffChainContent(config.genArt721Core.address, 0, 1),
+          "Core contract not supported"
+        );
+      });
+      it("rejects unknown flags", async function () {
+        const config = this.config;
+        await registerCore(config);
+        for (const value of [8, 9, 255]) {
+          await expectRevert(
+            config.dependencyRegistry
+              .connect(config.accounts.deployer)
+              .updateProjectOffChainContent(
+                config.genArt721Core.address,
+                0,
+                value
+              ),
+            "Unknown off-chain content flag"
+          );
+        }
+      });
+      it("is zero for a project with no record", async function () {
+        const config = this.config;
+        expect(
+          await config.dependencyRegistry.getProjectOffChainContent(
+            config.genArt721Core.address,
+            0
+          )
+        ).to.eq(0);
+      });
+      it("allows admin to record, change and clear off-chain content", async function () {
+        const config = this.config;
+        await registerCore(config);
+        for (const value of [1, 2, 4, 7, 3]) {
+          await expect(
+            config.dependencyRegistry
+              .connect(config.accounts.deployer)
+              .updateProjectOffChainContent(
+                config.genArt721Core.address,
+                0,
+                value
+              )
+          )
+            .to.emit(config.dependencyRegistry, "ProjectOffChainContentUpdated")
+            .withArgs(config.genArt721Core.address, 0, value);
+          expect(
+            await config.dependencyRegistry.getProjectOffChainContent(
+              config.genArt721Core.address,
+              0
+            )
+          ).to.eq(value);
+        }
+        // other projects on the core are unaffected
+        expect(
+          await config.dependencyRegistry.getProjectOffChainContent(
+            config.genArt721Core.address,
+            1
+          )
+        ).to.eq(0);
+        await expect(
+          config.dependencyRegistry
+            .connect(config.accounts.deployer)
+            .updateProjectOffChainContent(config.genArt721Core.address, 0, 0)
+        )
+          .to.emit(config.dependencyRegistry, "ProjectOffChainContentUpdated")
+          .withArgs(config.genArt721Core.address, 0, 0);
+        expect(
+          await config.dependencyRegistry.getProjectOffChainContent(
+            config.genArt721Core.address,
+            0
+          )
+        ).to.eq(0);
+      });
+      it("allows admin to clear off-chain content on a core that is no longer supported", async function () {
+        const config = this.config;
+        await registerCore(config);
+        await config.dependencyRegistry
+          .connect(config.accounts.deployer)
+          .updateProjectOffChainContent(config.genArt721Core.address, 0, 2);
+        await config.coreRegistry
+          ?.connect(config.accounts.deployer)
+          .unregisterContract(config.genArt721Core.address);
+        await expectRevert(
+          config.dependencyRegistry
+            .connect(config.accounts.deployer)
+            .updateProjectOffChainContent(config.genArt721Core.address, 0, 1),
+          "Core contract not supported"
+        );
+        await config.dependencyRegistry
+          .connect(config.accounts.deployer)
+          .updateProjectOffChainContent(config.genArt721Core.address, 0, 0);
+        expect(
+          await config.dependencyRegistry.getProjectOffChainContent(
+            config.genArt721Core.address,
+            0
+          )
+        ).to.eq(0);
+      });
+    });
     describe("getDependencyNameAndVersionForProject", function () {
       it("reverts if core contract is not supported", async function () {
         // get config from beforeEach
