@@ -79,11 +79,12 @@ Runtime sizes: the registry grows from 18,528 to 18,954 bytes, the generator fro
   checks their code against the build, runs the upgrade batch as the impersonated ProxyAdmin owner, compares every page
   and status with the old implementations put back at the same block, then records the reviewed list with the batch
   `plan.ts` writes, executed as the impersonated superAdmin.
-  - **Mainnet** (block 26,681,544; the first token of all 974 projects): every page byte-identical after the upgrade;
+  - **Mainnet** (block 26,681,824; the first token of all 974 projects): every page byte-identical after the upgrade;
     the first three status fields unchanged and the fourth zero; page gas +44 to +88. Recording took 37 calls and
-    2,655,478 gas. Afterwards the 37 projects report their values, every other project zero, and `plan.ts` verifies.
-    Five unlisted pages differ before and after recording only inside ONCHAIN Flex `#web3call#` data, which reads the
-    current block's timestamp: recording mines blocks. The same five differ between any two mainnet blocks.
+    2,655,478 gas. Afterwards the 37 projects report their values, every other project zero, every page is unchanged,
+    and `plan.ts` verifies. Pages are compared outside ONCHAIN Flex `#web3call#` data, which is read at the current
+    block: five time-based pages (DDUST, Broken Dreams, Gift of Time, Unravel, Flower Type) read the block timestamp
+    there, recording mines blocks, and the same five differ between any two mainnet blocks.
   - **Sepolia** (block 12,385,549; 22 check tokens on both generators): 38 pages byte-identical and 6 that revert on
     both; page gas +44 to +66. The Sepolia list is empty, so `plan.ts` had nothing to record and verified.
 
