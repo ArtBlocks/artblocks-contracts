@@ -158,4 +158,30 @@ salt, then the ProxyAdmin owner points each generator proxy at it. No registry s
 
 ## Rollout record
 
-Not deployed yet.
+Implementation `0x2EeA3624ba1dFAC09A03935F361340D13c20bBe5`, at the same address on both chains (CREATE2, all-zero
+salt, initcode hash `0x7c08529c6ef7dff861539b847217d5dd965fa7abcea13f26a409a5d7bf42413d`), built from `7b259082` and
+verified on Etherscan and Sourcify (exact match) on both chains.
+
+| Step                             | Network | Date       | Transaction                                                                                                             |
+| -------------------------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| implementation deployed          | sepolia | 2026-12-18 | [`0xe6b041aa…f9e2`](https://sepolia.etherscan.io/tx/0xe6b041aad851f20fa80a31530dcfad08a0bf9392acd10ca6954f06363cfdf9e2) |
+| proxies upgraded (dev + staging) | sepolia | 2026-12-18 | [`0x9f8bc482…aad5`](https://sepolia.etherscan.io/tx/0x9f8bc482b41064548cd5b7611782f5d976a31a9df9fbe4f7e7e9f5b5bcc3aad5) |
+| implementation deployed          | mainnet | 2026-12-18 | [`0xe2096e05…7216`](https://etherscan.io/tx/0xe2096e053d5e571e11699a695476550225a11cafb204112b2084cac0c7a57216)         |
+| proxy upgraded                   | mainnet | 2026-12-18 | [`0x818ce7d2…c854`](https://etherscan.io/tx/0x818ce7d299c6f6b24db5e63d61a1e019bbdec0f359eb219a1ff692984245c854)         |
+
+After each upgrade, the live state was forked at its current block and every check token was rendered with the new
+implementation, then again with `0xb517…F17c` put back in the same block:
+
+- **Sepolia:** 22 tokens on each generator: the 16 check tokens, plus the first token of 6 projects on two staging
+  cores that set a preferred IPFS gateway. 32 pages are byte-identical. 6 differ only by the script, immediately after
+  the token data: the three projects of the one such core the generators support, on both generators. The other 6
+  revert with both implementations (that core is not supported). Statuses unchanged.
+- **Mainnet:** the first token of all 957 listed projects, plus the earlier check tokens (962 in all). 908 pages are
+  byte-identical. 54 differ only by the script, and they are exactly the tokens whose core sets a preferred IPFS
+  gateway. Statuses unchanged. Gas: +208 to +1,044 for a page without the script, +19,249 to +44,237 with it.
+
+The pages matched the fork rehearsals, run before each deploy, exactly. In the on-chain viewer, the 10 projects in the
+first table now load their assets from the core's gateway and draw.
+
+The `.openzeppelin` manifests for both networks record the new implementation. Its storage layout and types are
+identical to `0xb517…F17c`'s, apart from compiler AST ids.
