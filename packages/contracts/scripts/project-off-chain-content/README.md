@@ -39,8 +39,15 @@ projects that load content; a person then reviews the result.
    is cached in `deployments/generator/rollout-baselines/`; `REFRESH_SCAN=true` runs it again.
 
 2. **Review.** Check each proposal and record the result in `REVIEWED_OFF_CHAIN_CONTENT` in
-   `config.ts`. The scan cannot tell an API read over GET from a file on a web host, and it does
-   not see requests a page makes only after a click or a key press.
+   `config.ts`. The scan cannot tell an API read over GET from a file on a web host, it does
+   not see requests a page makes only after a click or a key press, and it flags a fallback the
+   page only reaches when its declared content fails to load. Where the review settles on
+   another value, record the scan's proposal as `scanned`, so later scans stay quiet until it
+   changes; a project the review clears is listed with zero and a note.
+
+   Pages that do not load in time are listed at the end of the report. Rescan them with
+   `SCAN_ONLY`, fewer `SCAN_PAGES` and a longer `SCAN_LOAD_TIMEOUT_MS`; the results replace
+   their entries in the cached scan.
 
 3. **Plan.** Compares the list with the registry, simulates each `updateProjectOffChainContent`
    call as the superAdmin, and writes a Safe Transaction Builder batch to

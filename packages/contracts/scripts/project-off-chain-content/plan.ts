@@ -97,14 +97,19 @@ function readReviewed(networkName: string): Target[] {
     if (keys.has(key)) throw new Error(`${key} is listed twice in config.ts`);
     keys.add(key);
     const value = entry.offChainContent;
-    if (
-      !Number.isInteger(value) ||
-      value <= 0 ||
-      value & ~ALL_OFF_CHAIN_CONTENT_FLAGS
-    ) {
-      throw new Error(
-        `${key} (${entry.name}) has offChainContent ${value}: list only projects with flags 1-7`
-      );
+    for (const [field, flags] of [
+      ["offChainContent", value],
+      ["scanned", entry.scanned ?? 0],
+    ] as const) {
+      if (
+        !Number.isInteger(flags) ||
+        flags < 0 ||
+        flags & ~ALL_OFF_CHAIN_CONTENT_FLAGS
+      ) {
+        throw new Error(
+          `${key} (${entry.name}) has ${field} ${flags}: use flags 0-7`
+        );
+      }
     }
     targets.push({
       core: ethers.utils.getAddress(entry.core),

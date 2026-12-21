@@ -24,8 +24,11 @@
  *
  * Options (environment variables):
  *   REFRESH_SCAN=true          discard the cached (or interrupted) scan for this network
- *   SCAN_ONLY=<core>-<id>,...  scan only these projects (not cached)
+ *   SCAN_ONLY=<core>-<id>,...  scan only these projects; with a cached scan, replaces their
+ *                              entries in it
  *   SCAN_WAIT_MS=15000         how long each page runs after loading
+ *   SCAN_LOAD_TIMEOUT_MS=60000 how long a page gets to load; a page that takes longer still
+ *                              runs for SCAN_WAIT_MS, and the report lists it
  *   SCAN_PAGES=4               pages rendered at once
  *   CHROMIUM_EXECUTABLE_PATH   a Chromium or Chrome binary; otherwise Playwright's own
  *                              Chromium (`npx playwright-core install chromium`)
@@ -61,10 +64,13 @@ const READ_CONCURRENCY = 8;
 const MAX_PROJECTS_PER_CORE = 3000;
 const RENDER_GAS = 500_000_000;
 const WAIT_MS = Number(process.env.SCAN_WAIT_MS ?? 15_000);
-/** A page gets this long to load before the scan moves on without it. */
-const LOAD_TIMEOUT_MS = 60_000;
+/** A page gets this long to fire its load event. */
+const LOAD_TIMEOUT_MS = Number(process.env.SCAN_LOAD_TIMEOUT_MS ?? 60_000);
 /** A project gets this long in all (chain reads, build, render) before the scan moves on. */
-const PROJECT_TIMEOUT_MS = 5 * 60_000;
+const PROJECT_TIMEOUT_MS = Math.max(
+  5 * 60_000,
+  LOAD_TIMEOUT_MS + WAIT_MS + 120_000
+);
 const PAGES = Number(process.env.SCAN_PAGES ?? 4);
 
 const GENERATOR_ABI = [
@@ -102,8 +108,10 @@ export type ScannedProject = {
   status: [boolean, boolean, boolean] | null;
   /** Set when the generator could not build the token's page. */
   renderError?: string;
-  /** Set when the browser could not load the page. */
+  /** Set when the page did not load in time, or the browser failed on it. */
   pageError?: string;
+  /** The block a project was scanned at, when not the scan's own (a later SCAN_ONLY run). */
+  block?: number;
   /** Requests the dependency and Flex assets do not account for, one per distinct URL. */
   requests: ScannedRequest[];
   /** Proposed getProjectOffChainContent value: the union of the requests' flags. */
@@ -275,7 +283,12 @@ async function readDeclared(
         const id = storageId(cid);
         if (id) declared.storageIds.add(id);
       } else {
-        declared.storageIds.add(cid.split(/[/?#]/)[0]);
+        // the first path segment, after any slashes or scheme written in front of the CID
+        // (one mainnet asset is stored as "//Qm...")
+        const id = cid
+          .replace(/^(?:(?:ipfs|ar):\/\/|\/)+(?:ipfs\/)?/i, "")
+          .split(/[/?#]/)[0];
+        if (id) declared.storageIds.add(id);
       }
     }
   }
@@ -348,18 +361,21 @@ async function render(
   );
   // A page that never yields its main thread can stall Playwright's own calls, so the
   // page's run is bounded from outside, and closing it is not waited on for long.
+  // A page that has not loaded in time still runs for WAIT_MS, so what it requests late (a
+  // p5 preload, for one, runs at load) is still recorded.
   const error = await within(
     (async () => {
+      let loadError: string | undefined;
       try {
         await page.setContent(html, {
           waitUntil: "load",
           timeout: LOAD_TIMEOUT_MS,
         });
-        await sleep(WAIT_MS);
-        return undefined;
       } catch (e: any) {
-        return String(e?.message ?? e).split("\n")[0];
+        loadError = String(e?.message ?? e).split("\n")[0];
       }
+      await sleep(WAIT_MS);
+      return loadError;
     })(),
     LOAD_TIMEOUT_MS + WAIT_MS + 15_000,
     () => "page did not finish in time"
@@ -546,6 +562,29 @@ async function main() {
       fs.writeFileSync(file, JSON.stringify(scan, null, 2));
       fs.rmSync(partialFile, { force: true });
       console.log(`Wrote ${file}`);
+    } else if (fs.existsSync(file)) {
+      // replace these projects' entries in the cached scan, and report on all of it
+      const cached: Scan = JSON.parse(fs.readFileSync(file, "utf8"));
+      const fresh = new Map(
+        scanned.map((p) => [
+          projectKey(p.core, p.projectId),
+          { ...p, block } as ScannedProject,
+        ])
+      );
+      const projects = cached.projects.map(
+        (p) => fresh.get(projectKey(p.core, p.projectId)) ?? p
+      );
+      const known = new Set(
+        cached.projects.map((p) => projectKey(p.core, p.projectId))
+      );
+      fresh.forEach((p, key) => {
+        if (!known.has(key)) projects.push(p);
+      });
+      scan = { ...cached, projects };
+      fs.writeFileSync(file, JSON.stringify(scan, null, 2));
+      console.log(
+        `Replaced ${fresh.size} project(s) in ${file} (scanned at block ${block}).`
+      );
     }
   }
 
@@ -586,6 +625,18 @@ function report(scan: Scan) {
         unrendered.map((p) => `${p.core}-${p.projectId}`).join(", ")
     );
   }
+  const incomplete = scan.projects.filter((p) => p.pageError);
+  if (incomplete.length) {
+    console.log(
+      `\n${incomplete.length} page(s) did not load in time, so later requests may be missing; ` +
+        `rescan them with SCAN_ONLY, fewer SCAN_PAGES and a longer SCAN_LOAD_TIMEOUT_MS:`
+    );
+    for (const p of incomplete) {
+      console.log(
+        `  ${p.core}-${p.projectId} ${p.name || "(no name)"}: ${p.pageError}`
+      );
+    }
+  }
 
   console.log("\nAgainst the reviewed list in config.ts:");
   let differences = 0;
@@ -595,7 +646,11 @@ function report(scan: Scan) {
     scannedKeys.add(key);
     const entry = reviewed.get(key);
     const listed = entry?.offChainContent ?? 0;
-    if (listed !== p.proposed && !p.renderError) {
+    // a review that settled on another value than the scan's stays settled while the scan
+    // proposes what it proposed then
+    const settled =
+      entry?.scanned !== undefined && entry.scanned === p.proposed;
+    if (listed !== p.proposed && !p.renderError && !settled) {
       differences++;
       console.log(
         `  ${key} ${p.name || entry?.name || ""}: reviewed ${listed} (${describeOffChainContent(listed)}), scan proposes ${p.proposed} (${describeOffChainContent(p.proposed)})`
