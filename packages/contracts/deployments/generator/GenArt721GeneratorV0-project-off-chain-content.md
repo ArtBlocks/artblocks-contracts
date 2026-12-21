@@ -85,8 +85,12 @@ Runtime sizes: the registry grows from 18,528 to 18,954 bytes, the generator fro
     and `plan.ts` verifies. Pages are compared outside ONCHAIN Flex `#web3call#` data, which is read at the current
     block: five time-based pages (DDUST, Broken Dreams, Gift of Time, Unravel, Flower Type) read the block timestamp
     there, recording mines blocks, and the same five differ between any two mainnet blocks.
-  - **Sepolia** (block 12,385,549; 22 check tokens on both generators): 38 pages byte-identical and 6 that revert on
-    both; page gas +44 to +66. The Sepolia list is empty, so `plan.ts` had nothing to record and verified.
+  - **Sepolia** (22 check tokens on both generators): 38 pages byte-identical and 6 that revert on both; page gas +44
+    to +66. Recording the Sepolia list took 21 calls and 1,507,386 gas; afterwards both generators report every value,
+    no page changed, and `plan.ts` verifies.
+
+The Sepolia list comes from a scan of all 555 Sepolia projects at block 12,385,554: 21 test projects get a value, and
+the Sepolia copy of Moments is listed at zero for the same reason as on mainnet.
 
 ## Rollout
 
