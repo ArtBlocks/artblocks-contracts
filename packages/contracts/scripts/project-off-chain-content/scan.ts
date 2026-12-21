@@ -19,8 +19,11 @@
  * Usage:
  *   npx hardhat run scripts/project-off-chain-content/scan.ts --network mainnet
  *
+ * The scan is cached per network. An interrupted scan resumes from its last batch when run
+ * again.
+ *
  * Options (environment variables):
- *   REFRESH_SCAN=true          discard the cached scan for this network
+ *   REFRESH_SCAN=true          discard the cached (or interrupted) scan for this network
  *   SCAN_ONLY=<core>-<id>,...  scan only these projects (not cached)
  *   SCAN_WAIT_MS=15000         how long each page runs after loading
  *   SCAN_PAGES=4               pages rendered at once
@@ -34,7 +37,7 @@
 import { ethers, network } from "hardhat";
 import fs from "fs";
 import path from "path";
-import { chromium, Browser } from "playwright-core";
+import { chromium, Browser, BrowserServer } from "playwright-core";
 import type { Contract } from "ethers";
 import { getEnvironment } from "../registry-driven-rendering/config";
 import { readGeneratorRegistry } from "../registry-driven-rendering/topology";
@@ -58,6 +61,10 @@ const READ_CONCURRENCY = 8;
 const MAX_PROJECTS_PER_CORE = 3000;
 const RENDER_GAS = 500_000_000;
 const WAIT_MS = Number(process.env.SCAN_WAIT_MS ?? 15_000);
+/** A page gets this long to load before the scan moves on without it. */
+const LOAD_TIMEOUT_MS = 60_000;
+/** A project gets this long in all (chain reads, build, render) before the scan moves on. */
+const PROJECT_TIMEOUT_MS = 5 * 60_000;
 const PAGES = Number(process.env.SCAN_PAGES ?? 4);
 
 const GENERATOR_ABI = [
@@ -113,6 +120,33 @@ export type Scan = {
 
 function cachePath(networkName: string): string {
   return path.join(CACHE_DIR, `${networkName}-off-chain-content-scan.json`);
+}
+
+/** Written after every batch, so an interrupted scan resumes where it stopped. */
+function partialPath(networkName: string): string {
+  return path.join(
+    CACHE_DIR,
+    `${networkName}-off-chain-content-scan.partial.json`
+  );
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `promise`, or `fallback()` if it has not settled within `ms`. */
+async function within<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: () => T
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback()), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function inBatches<T, R>(
@@ -312,15 +346,30 @@ async function render(
       websocket: true,
     })
   );
-  let error: string | undefined;
-  try {
-    await page.setContent(html, { waitUntil: "load", timeout: 60_000 });
-    await page.waitForTimeout(WAIT_MS);
-  } catch (e: any) {
-    error = String(e?.message ?? e).split("\n")[0];
-  }
-  await context.close().catch(() => undefined);
-  return { requests, error };
+  // A page that never yields its main thread can stall Playwright's own calls, so the
+  // page's run is bounded from outside, and closing it is not waited on for long.
+  const error = await within(
+    (async () => {
+      try {
+        await page.setContent(html, {
+          waitUntil: "load",
+          timeout: LOAD_TIMEOUT_MS,
+        });
+        await sleep(WAIT_MS);
+        return undefined;
+      } catch (e: any) {
+        return String(e?.message ?? e).split("\n")[0];
+      }
+    })(),
+    LOAD_TIMEOUT_MS + WAIT_MS + 15_000,
+    () => "page did not finish in time"
+  );
+  await within(
+    context.close().catch(() => undefined),
+    10_000,
+    () => undefined
+  );
+  return { requests: requests.slice(), error };
 }
 
 async function projectName(core: string, projectId: number): Promise<string> {
@@ -410,38 +459,81 @@ async function main() {
   );
 
   const file = cachePath(network.name);
+  const partialFile = partialPath(network.name);
   const partial = !!process.env.SCAN_ONLY;
+  const refresh = process.env.REFRESH_SCAN === "true";
   let scan: Scan;
-  if (!partial && fs.existsSync(file) && process.env.REFRESH_SCAN !== "true") {
+  if (!partial && fs.existsSync(file) && !refresh) {
     scan = JSON.parse(fs.readFileSync(file, "utf8"));
     console.log(`Using the cached scan from block ${scan.block} (${file}).`);
   } else {
-    const block = await ethers.provider.getBlockNumber();
-    const projects = await listProjects(registry);
-    console.log(
-      `Rendering ${projects.length} project(s) through ${target.label} generator ${target.address} at block ${block}...`
+    const resumed: Scan | null =
+      !partial && !refresh && fs.existsSync(partialFile)
+        ? JSON.parse(fs.readFileSync(partialFile, "utf8"))
+        : null;
+    const block = resumed?.block ?? (await ethers.provider.getBlockNumber());
+    const scanned: ScannedProject[] = resumed?.projects ?? [];
+    const done = new Set(scanned.map((p) => projectKey(p.core, p.projectId)));
+    const projects = (await listProjects(registry)).filter(
+      (p) => !done.has(projectKey(p.core, p.projectId))
     );
-    const browser = await chromium.launch({
-      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
-      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-    });
-    const scanned: ScannedProject[] = [];
-    try {
-      for (let i = 0; i < projects.length; i += PAGES) {
+    console.log(
+      `Rendering ${projects.length} project(s) through ${target.label} generator ${target.address} at block ${block}` +
+        (resumed ? `, resuming after ${scanned.length}` : "") +
+        "..."
+    );
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    const total = scanned.length + projects.length;
+    for (let i = 0; i < projects.length; i += PAGES) {
+      // a fresh browser for every batch, killed afterwards, so a page that hangs cannot
+      // hold on to the scan
+      const server: BrowserServer = await chromium.launchServer({
+        executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
+        args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+      });
+      const browser = await chromium.connect(server.wsEndpoint());
+      try {
         scanned.push(
           ...(await Promise.all(
-            projects
-              .slice(i, i + PAGES)
-              .map(({ core, projectId }) =>
-                scanProject(browser, generator, registry, core, projectId)
+            projects.slice(i, i + PAGES).map(({ core, projectId }) =>
+              within(
+                scanProject(browser, generator, registry, core, projectId),
+                PROJECT_TIMEOUT_MS,
+                () => ({
+                  core,
+                  projectId,
+                  tokenId: (projectId * 1_000_000).toString(),
+                  name: "",
+                  status: null,
+                  pageError: "project did not finish in time",
+                  requests: [],
+                  proposed: 0,
+                })
               )
+            )
           ))
         );
-        process.stdout.write(`\r${scanned.length}/${projects.length}`);
+      } finally {
+        await within(
+          browser.close().catch(() => undefined),
+          10_000,
+          () => undefined
+        );
+        await server.kill().catch(() => undefined);
       }
-      process.stdout.write("\n");
-    } finally {
-      await browser.close();
+      if (!partial) {
+        fs.writeFileSync(
+          partialFile,
+          JSON.stringify({
+            network: network.name,
+            generator: target.address,
+            registry: registryAddress,
+            block,
+            projects: scanned,
+          })
+        );
+      }
+      console.log(`${scanned.length}/${total}`);
     }
     scan = {
       network: network.name,
@@ -451,8 +543,8 @@ async function main() {
       projects: scanned,
     };
     if (!partial) {
-      fs.mkdirSync(CACHE_DIR, { recursive: true });
       fs.writeFileSync(file, JSON.stringify(scan, null, 2));
+      fs.rmSync(partialFile, { force: true });
       console.log(`Wrote ${file}`);
     }
   }
